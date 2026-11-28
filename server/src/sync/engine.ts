@@ -1,0 +1,422 @@
+/**
+ * Synchronisation engine.
+ *
+ * Pulls read-only snapshots from Current RMS into the local SQLite cache so
+ * the dashboard, filters and rules can run without hammering the API.
+ *
+ * Ordering matters: product groups and members are written before products
+ * and opportunities so name lookups succeed on first sync.
+ *
+ * Failure policy: each entity syncs independently. If one entity fails, the
+ * others still complete and the run is recorded as `partial`, with the error
+ * captured in `api_errors`. Nothing is deleted locally on failure — a failed
+ * sync must never leave the dashboard emptier than it was.
+ */
+import { config, hasCredentials } from "../config.js";
+import { CrmHttpClient } from "../crm/http.js";
+import { CurrentRmsClient } from "../crm/client.js";
+import { CrmApiError } from "../crm/errors.js";
+import type { SyncEntity } from "../crm/types.js";
+import { all, get, run, transaction, getSetting, setSetting } from "../db/index.js";
+import { insertNotification } from "../db/notifications.js";
+import {
+  countRows,
+  finishSyncRun,
+  logApiError,
+  saveActivity,
+  saveMember,
+  saveOpportunity,
+  saveOpportunityItem,
+  saveProduct,
+  saveProductGroup,
+  saveProject,
+  startSyncRun,
+} from "./repository.js";
+
+export interface SyncProgress {
+  entity: SyncEntity;
+  page: number;
+  records: number;
+}
+
+export interface SyncOptions {
+  /** Only sync these entities (defaults to all). */
+  entities?: SyncEntity[];
+  /** Cap on pages per entity. */
+  maxPages?: number;
+  onProgress?: (p: SyncProgress) => void;
+  /** Injected for tests. */
+  client?: CurrentRmsClient;
+}
+
+export interface EntityResult {
+  entity: SyncEntity;
+  status: "success" | "partial" | "error";
+  records: number;
+  pages: number;
+  error?: string;
+}
+
+export interface SyncResult {
+  startedAt: string;
+  finishedAt: string;
+  durationMs: number;
+  status: "success" | "partial" | "error";
+  entities: EntityResult[];
+}
+
+/**
+ * Lower bound of the synchronisation window: only opportunities starting from
+ * this instant onwards are pulled. Historical jobs are deliberately excluded
+ * so that a large account does not spend thousands of API requests (and a
+ * large amount of local computation) on data nobody monitors.
+ */
+export function windowStart(now = new Date()): Date {
+  const d = new Date(now.getTime());
+  d.setUTCMonth(d.getUTCMonth() - config.sync.lookbackMonths);
+  return d;
+}
+
+/** Dependency-ordered so foreign-key lookups resolve on first pass. */
+export const SYNC_ORDER: SyncEntity[] = [
+  "product_groups",
+  "members",
+  "products",
+  "projects",
+  "opportunities",
+  "opportunity_items",
+  "activities",
+];
+
+/** Build a client from the configured credentials. */
+export function createClient(): CurrentRmsClient {
+  if (!hasCredentials()) {
+    throw new Error(
+      "Current RMS credentials are not configured. Set CURRENT_RMS_SUBDOMAIN and CURRENT_RMS_API_KEY in .env.",
+    );
+  }
+  const http = new CrmHttpClient({
+    baseUrl: config.crm.baseUrl,
+    subdomain: config.crm.subdomain,
+    apiKey: config.crm.apiKey,
+    timeZone: config.crm.timeZone || undefined,
+    maxConcurrent: 5,
+    maxPerMinute: 60,
+    onRetry: ({ attempt, delayMs, reason }) => {
+      console.warn(
+        `[sync] retrying after ${reason} (attempt ${attempt}, waiting ${delayMs}ms)`,
+      );
+    },
+  });
+  return new CurrentRmsClient(http);
+}
+
+/**
+ * Local-only housekeeping before a sync. Nothing here is sent to Current RMS.
+ *
+ *  1. Drop opportunities (and their items) that fall outside the monitoring
+ *     window, plus Enquiry/Draft records. Neither represents committed work,
+ *     so keeping them would inflate record counts and value totals.
+ *  2. One-time reset after the line-item product resolution fix: heading rows
+ *     and text items were previously mis-stored as products. Clear the local
+ *     item table so the incremental item sync rebuilds it correctly.
+ */
+function prepareLocalData(): void {
+  const from = windowStart().toISOString();
+  run('DELETE FROM opportunity_items WHERE opportunity_id IN (SELECT id FROM opportunities WHERE starts_at < ? OR state IN (0, 1))', [from]);
+  run('DELETE FROM opportunities WHERE starts_at < ? OR state IN (0, 1)', [from]);
+
+  if (getSetting('item_resolution_v2') !== '1') {
+    run('DELETE FROM opportunity_items');
+    run('UPDATE opportunities SET items_fetched = 0');
+    setSetting('item_resolution_v2', '1');
+  }
+}
+
+/** Run a full synchronisation. */
+export async function runSync(options: SyncOptions = {}): Promise<SyncResult> {
+  prepareLocalData();
+  const startedAt = new Date();
+  const client = options.client ?? createClient();
+  const maxPages = options.maxPages ?? config.sync.maxPages;
+  const wanted = new Set<SyncEntity>(options.entities ?? SYNC_ORDER);
+  const ordered = SYNC_ORDER.filter((e) => wanted.has(e));
+
+  const results: EntityResult[] = [];
+
+  for (const entity of ordered) {
+    const runId = startSyncRun(entity);
+    const t0 = Date.now();
+    let records = 0;
+    let pages = 0;
+    try {
+      records = await syncEntity(client, entity, maxPages, (page, count) => {
+        pages = Math.max(pages, page);
+        // Stream progress into sync_runs so the Logs page shows a long pull
+        // moving in real time instead of a blank "running" row for minutes.
+        run(
+          "UPDATE sync_runs SET pages_fetched = ?, records_seen = ? WHERE id = ?",
+          [pages, count, runId],
+        );
+        options.onProgress?.({ entity, page, records: count });
+      });
+      finishSyncRun(runId, {
+        status: "success",
+        pagesFetched: pages,
+        recordsSeen: records,
+        recordsUpserted: records,
+        durationMs: Date.now() - t0,
+      });
+      results.push({ entity, status: "success", records, pages });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      logApiError({
+        entity,
+        endpoint: entity,
+        method: "GET",
+        statusCode: err instanceof CrmApiError ? err.status : null,
+        kind: err instanceof CrmApiError ? err.kind : "unknown",
+        message,
+        detail: err instanceof CrmApiError ? err.body : undefined,
+      });
+      finishSyncRun(runId, {
+        status: "error",
+        pagesFetched: pages,
+        recordsSeen: records,
+        durationMs: Date.now() - t0,
+        errorMessage: message,
+      });
+      results.push({ entity, status: "error", records, pages, error: message });
+    }
+  }
+
+  const finishedAt = new Date();
+  const failed = results.filter((r) => r.status === "error");
+  const status: SyncResult["status"] =
+    failed.length === 0 ? "success" : failed.length === results.length ? "error" : "partial";
+
+  const syncResult: SyncResult = {
+    startedAt: startedAt.toISOString(),
+    finishedAt: finishedAt.toISOString(),
+    durationMs: finishedAt.getTime() - startedAt.getTime(),
+    status,
+    entities: results,
+  };
+
+  if (status === "success") {
+    setLastSuccess(syncResult.finishedAt);
+  }
+
+  return syncResult;
+}
+
+/** Sync one entity, returning the number of records written. */
+async function syncEntity(
+  client: CurrentRmsClient,
+  entity: SyncEntity,
+  maxPages: number,
+  onpage: (page: number, records: number) => void,
+): Promise<number> {
+  const syncedAt = new Date().toISOString();
+  let count = 0;
+
+  switch (entity) {
+    case "product_groups": {
+      for await (const { record, page } of client.paginateProductGroups(
+        { filterMode: "all" },
+        maxPages,
+      )) {
+        saveProductGroup(record, syncedAt);
+        count++;
+        onpage(page, count);
+      }
+      return count;
+    }
+
+    case "members": {
+      for await (const { record, page } of client.paginateMembers(
+        { filterMode: "all" },
+        maxPages,
+      )) {
+        saveMember(record, syncedAt);
+        count++;
+        onpage(page, count);
+      }
+      return count;
+    }
+
+    case "products": {
+      for await (const { record, page } of client.paginateProducts(
+        { filterMode: "all" },
+        maxPages,
+      )) {
+        saveProduct(record, syncedAt);
+        count++;
+        onpage(page, count);
+      }
+      return count;
+    }
+
+    case "projects": {
+      for await (const { record, page } of client.paginateProjects(
+        { filterMode: "all" },
+        maxPages,
+      )) {
+        saveProject(record, syncedAt);
+        count++;
+        onpage(page, count);
+      }
+      return count;
+    }
+
+    case "opportunities": {
+      // `filtermode=all` is essential: the default scope hides completed and
+      // cancelled jobs, which monitoring still needs to see historically.
+      // `starts_at_gteq` pushes the 2-month window into the API itself — the
+      // filter is verified against the official Ransack predicate list.
+      const from = windowStart().toISOString();
+      for await (const { record, page } of client.paginateOpportunities(
+        { filterMode: "all", filters: { starts_at_gteq: from, state_in: [2, 3] }, include: ["member", "owner", "project"] },
+        maxPages,
+      )) {
+        saveOpportunity(record, syncedAt);
+        count++;
+        onpage(page, count);
+      }
+      return count;
+    }
+
+    case "opportunity_items": {
+      // V2.1 keeps items off the list endpoint, so fetch them per opportunity.
+      // Incremental: only Work Orders / not-yet-started jobs that are new or
+      // changed since the last sync. Keeps ongoing API volume small.
+      const targets = all<{ id: number }>(
+        `SELECT id FROM opportunities
+          WHERE starts_at >= ? AND (is_work_order = 1 OR starts_at >= datetime('now')) AND (items_fetched = 0 OR crm_updated_at > last_seen_at)
+          ORDER BY id`,
+        [windowStart().toISOString()],
+      );
+      for (let i = 0; i < targets.length; i++) {
+        const oppId = targets[i].id;
+        const items = await client.getOpportunityItems(oppId, {}, 20);
+        if (items.length) {
+          // One transaction per opportunity keeps the parent/child write atomic.
+          transaction(() => {
+            for (const item of items) saveOpportunityItem(item, syncedAt);
+          });
+        }
+        // Record that we *asked*, even when the answer was "no items" —
+        // without this, product conditions could not tell an empty quote from
+        // one whose items were never fetched.
+        run(
+          "UPDATE opportunities SET items_fetched = 1, last_seen_at = ? WHERE id = ?",
+          [syncedAt, oppId],
+        );
+        count += items.length;
+        onpage(i + 1, count);
+      }
+      return count;
+    }
+
+    case "activities": {
+      for await (const { record, page } of client.paginateActivities(
+        { filterMode: "all" },
+        maxPages,
+      )) {
+        saveActivity(record, syncedAt);
+        count++;
+        onpage(page, count);
+      }
+      return count;
+    }
+
+    default: {
+      const exhaustive: never = entity;
+      throw new Error(`Unknown entity: ${String(exhaustive)}`);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Schedule
+// ---------------------------------------------------------------------------
+
+let timer: NodeJS.Timeout | null = null;
+let running = false;
+
+function setLastSuccess(iso: string): void {
+  run(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES ('last_successful_sync', ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+    [iso, iso],
+  );
+}
+
+export function getLastSuccessfulSync(): string | null {
+  const row = get<{ value: string }>(
+    "SELECT value FROM app_settings WHERE key = 'last_successful_sync'",
+  );
+  return row?.value ?? null;
+}
+
+/**
+ * Start the periodic sync loop.
+ *
+ * Overlap is prevented: if a run is still in flight when the timer fires, the
+ * tick is skipped rather than queued, so a slow API can never cause a pile-up
+ * of concurrent requests against the 60/min limit.
+ */
+export function startScheduler(intervalMinutes = config.sync.intervalMinutes): void {
+  if (timer) return;
+  const ms = Math.max(1, intervalMinutes) * 60_000;
+  const tick = async () => {
+    if (running || !hasCredentials()) return;
+    running = true;
+    try {
+      const result = await runSync();
+      const failed = result.entities.filter((e) => e.status === "error");
+      console.log(
+        `[sync] ${result.status} in ${result.durationMs}ms — ` +
+          result.entities.map((e) => `${e.entity}=${e.records}`).join(", "),
+      );
+      if (failed.length) {
+        insertNotification({
+          type: "sync_error",
+          title: "Synchronisation completed with errors",
+          body: failed.map((f) => `${f.entity}: ${f.error}`).join("\n").slice(0, 500),
+        });
+      }
+    } catch (err) {
+      console.error("[sync] run failed:", err instanceof Error ? err.message : err);
+      insertNotification({
+        type: "sync_error",
+        title: "Synchronisation failed",
+        body: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      running = false;
+    }
+  };
+
+  timer = setInterval(tick, ms);
+  // Do not keep the process alive solely for the timer.
+  timer.unref?.();
+  console.log(`[sync] scheduled every ${intervalMinutes} minute(s)`);
+}
+
+export function stopScheduler(): void {
+  if (timer) {
+    clearInterval(timer);
+    timer = null;
+  }
+}
+
+export function isSyncRunning(): boolean {
+  return running;
+}
+
+/** Insert a local notification (never sent anywhere — no write-back). */
+export { insertNotification } from "../db/notifications.js";
+
+/** Total row count helper used by the sync summary endpoint. */
+export { countRows };

@@ -1,0 +1,191 @@
+﻿
+Current RMS API Guide
+
+  Current RMS API Guide
+
+  A plain-language version of the Current RMS REST API docs: how to connect, how searching works, and every endpoint grouped by what it is for. Click any endpoint to see its parameters, the fields you can send, and a ready-to-copy curl command.
+
+  Base URLhttps://api.current-rms.com/api/v1Â· JSON Â· HTTPS only Â· Beta
+
+  Getting started
+
+  Everything you need before calling an endpoint.
+
+  
+    1. Authenticate
+
+    Every request needs two things: who you are (an API key or an OAuth2 token) and which system (your subdomain, the first part of yourcompany.current-rms.com).
+
+    
+      What | Header (recommended) | Or query parameter | 
+
+      Subdomain | X-SUBDOMAIN: yourcompany | ?subdomain=yourcompany | 
+
+      API key | X-AUTH-TOKEN: your_api_key | ?apikey=your_api_key | 
+
+      OAuth2 token | Authorization: Bearer access_token | n/a | 
+
+    
+
+    
+      API keysQuickest option. Create and refresh them in System Setup â†’ Integrations â†’ API. Each key has full read/write access, so revoke unused keys and rotate them periodically.
+
+      OAuth2 (more secure)Create a Custom Application in the same screen to get a Client ID and Secret. Uses the Authorization Code flow.
+
+      OAuth2 URLshttps://[subdomain].current-rms.com/oauth2/authorize
+https://[subdomain].current-rms.com/oauth2/token
+
+      Token lifetimeAccess tokens last 2 hours. Use the refresh token to get a new pair. Deleting the Custom Application revokes all tokens immediately.
+
+    
+
+    Test your credentials:
+
+    curl --header "X-SUBDOMAIN: yoursubdomain" \
+     --header "X-AUTH-TOKEN: yourapikey" \
+     "https://api.current-rms.com/api/v1/members/1"
+Copy
+
+    On the command line, encode square brackets in search/sort parameters as %5B and %5D. The API isn't available on trial accounts.
+
+  
+
+  
+    2. Stay within the rate limit
+
+    Roughly 60 requests per 60 seconds. Go over and you get 429; the X-RateLimit-Reset response header tells you when you can retry. Avoid tight polling loops; use webhooks to react to changes instead.
+
+  
+
+  
+    3. Read the response codes
+
+    
+      Code | Meaning | 
+
+      200 OK | Success. GET returns the record(s); POST/PUT returns the created or updated record. | 
+
+      204 No Content | Success with nothing to return (typical for DELETE). | 
+
+      400 Bad Request | Malformed request, usually broken JSON. | 
+
+      401 Unauthorized | Missing or invalid credentials. | 
+
+      404 Not Found | The record doesn't exist or the URL is wrong. | 
+
+      422 Unprocessable | Valid JSON, but the data breaks a rule. Check the errors object in the response. | 
+
+      429 Too Many Requests | Rate limited. Wait until X-RateLimit-Reset. | 
+
+    
+
+  
+
+  
+    4. Send data in the right format
+
+    
+      Type | Format | Example | 
+
+      Date + time | Always UTC, ISO 8601 with milliseconds | 2015-06-28T23:00:00.000Z | 
+
+      Date only | YYYY-MM-DD | 2015-06-28 | 
+
+      Decimals | Full stop as separator, no thousands separator | 1234567.89 | 
+
+      Document timezone | Header; name must match a timezone from User Account settings | X-TIME-ZONE: Asia/Dubai | 
+
+    
+
+    Request bodies wrap the record in its singular name, e.g. {"product": {"name": "â€¦"}} for POST/PUT /products. To remove a nested child (participants, emails, list valuesâ€¦) on update, send its id with "_destroy": 1:
+
+    { "opportunity": { "id": 1, "participants": [ { "id": 1, "_destroy": 1 } ] } }
+
+  
+
+  
+    5. Page through lists
+
+    List endpoints are paginated with page and per_page (max 100). Always sort deterministically while paging, otherwise records can be skipped. Add a sort by id if nothing else fits:
+
+    /products?page=2&per_page=100&q[s][]=id+asc
+
+    The meta object in list responses includes total_row_count.
+
+    Default scope: Members, Products, Opportunities, Invoices, Projects and Quarantines return only active records by default. Add filtermode=all to include inactive, completed, posted or cancelled ones. Many lists also accept view_id to apply a saved custom view.
+
+  
+
+  
+    6. Search with q[â€¦] filters
+
+    Filters follow the pattern q[field_predicate]=value. Join fields with _or_ / _and_: q[name_or_description_cont]=Ryan. Unknown fields or predicates are silently ignored, so double-check spelling if a filter seems to do nothing.
+
+    
+      Predicate | Matches when the fieldâ€¦ | Opposite | Example | 
+
+      eq | equals the value exactly | not_eq | q[name_eq]=Ryan | 
+
+      cont | contains the value (wildcard) | not_cont | q[name_cont]=Ryan | 
+
+      cont_any | contains any of several values | not_cont_any | q[name_cont_any][]=Ryan&q[name_cont_any][]=Bill | 
+
+      cont_all | contains all of several values | not_cont_all | q[name_cont_all][]=Ryan&q[name_cont_all][]=Bill | 
+
+      matches | is LIKE the value | does_not_match | q[name_matches]=Ryan | 
+
+      start / end | begins / ends with the value | not_start / not_end | q[name_start]=Ry | 
+
+      lt / lteq | is less than (or equal) | gt / gteq | q[rating_lt]=3 | 
+
+      in | is one of a list | not_in | q[rating_in][]=2&q[rating_in][]=3 | 
+
+      true / false | is true / false | not_true / not_false | q[active_true]=1 | 
+
+      present | is not null and not blank | blank | q[name_present]=1 | 
+
+      null | is null | not_null | q[name_null]=1 | 
+
+    
+
+    Sorting: q[s][]=name+asc, or several: q[s][]=membership_type+asc&q[s][]=name+asc.
+
+    OR across conditions (simple form): q[g][0][name_cont]=Bill&q[g][1][name_cont]=Fred&q[m]=or
+
+    Advanced groupings (nested AND/OR)
+      Structure: g (group) â†’ m (modifier: and/or) â†’ c (conditions) â†’ a (attribute name), p (predicate), v (value). Name contains â€œBillâ€ OR â€œFredâ€:
+
+      /members?q[g][0][m]=or
+  &q[g][0][c][0][a][0][name]=name&q[g][0][c][0][p]=cont&q[g][0][c][0][v][0][value]=Bill
+  &q[g][0][c][1][a][0][name]=name&q[g][0][c][1][p]=cont&q[g][0][c][1][v][0][value]=Fred
+
+      Add more groups with different modifiers to build complex criteria.
+
+    
+    Custom fields: use the custom field's ID in place of the field name (find IDs via Custom Fields or the edit-form URL).
+
+    /products?q[14_present]=1                 text field 14 has a value
+/activities?q[159_cont]=1000348           multi-list field 159 includes list value 1000348
+/products?q[109_eq]=true                  boolean field 109 is true
+/products?q[109_blank]=1&q[109_eq]=false&q[combinator]=or   â€¦is not true
+
+  
+
+  
+    7. Embed related records with include[]
+
+    Many endpoints accept include[]=association (repeatable) to embed related data, e.g. /opportunities/1?include[]=opportunity_items&include[]=member. The allowed values are listed on each endpoint below.
+
+    Opportunity V2.1 (from 15 June 2026): GET /opportunities and GET /opportunities/{id} return only opportunity fields, charge totals and meta unless you ask for associations with include[]. Line items, assets and participants are only available on the single-record endpoint, not the list.
+
+  
+
+  Search endpoints
+  
+  
+
+No endpoints match. Try a shorter word, or a field name like store_id.
+
+Condensed from the official Current RMS API documentation (api.current-rms.com/api/v1). The API is in beta and may change; check the official docs for exact payloads and response examples.
+
+

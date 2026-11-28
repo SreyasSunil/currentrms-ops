@@ -1,0 +1,27 @@
+{
+  "name": "currentrms-ops",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Current RMS Monitoring & Operations Dashboard (read-only)",
+  "workspaces": [
+    "server",
+    "web"
+  ],
+  "scripts": {
+    "dev": "concurrently -n server,web -c blue,green \"npm run dev -w server\" \"npm run dev -w web\"",
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w server && npm run build -w web",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web",
+    "test": "npm run test -w server",
+    "db:migrate": "npm run db:migrate -w server",
+    "cert:generate": "npm run cert:generate -w server",
+    "sync": "npm run sync -w server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

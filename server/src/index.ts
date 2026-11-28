@@ -1,0 +1,79 @@
+/**
+ * Backend entry point for the Current RMS Monitoring & Operations Dashboard.
+ *
+ * Serves the REST API and (in production) the built web app. All outbound
+ * communication with Current RMS goes through `CrmHttpClient`, which exposes
+ * GET only — this application can never write back to Current RMS.
+ */
+import express from "express";
+import cors from "cors";
+import path from "node:path";
+import fs from "node:fs";
+import https from "node:https";
+import { config } from "./config.js";
+import { getDb } from "./db/index.js";
+import { createApiRouter } from "./api/routes.js";
+import { createAuthRouter } from "./api/authRoutes.js";
+import { attachUser, requireAuth, hidePrices, bootstrapSuperAdmin } from "./auth/index.js";
+import { startScheduler } from "./sync/engine.js";
+import { seedDefaultRules } from "./monitoring/rules.js";
+
+// Ensure the schema exists before serving any request.
+getDb();
+bootstrapSuperAdmin();
+seedDefaultRules();
+
+const app = express();
+app.use(cors());
+app.use(express.json({ limit: "1mb" }));
+
+app.get("/health", (_req, res) => res.json({ ok: true, service: "currentrms-ops" }));
+
+app.use(attachUser);
+app.use("/api/auth", createAuthRouter());
+// Everything behind /api requires an approved account.
+app.use("/api", requireAuth);
+app.use("/api", (req, res, next) => {
+  const originalJson = res.json.bind(res);
+  res.json = ((body?: unknown) => originalJson(hidePrices(body, req.user))) as typeof res.json;
+  next();
+});
+app.use("/api", createApiRouter());
+
+// Serve the built web app when present (production / `npm start`).
+const webDist = path.resolve(config.repoRoot, "web", "dist");
+if (fs.existsSync(webDist)) {
+  app.use(express.static(webDist));
+  app.get(/^(?!\/api|\/health).*/, (_req, res) => {
+    res.sendFile(path.join(webDist, "index.html"));
+  });
+}
+
+const server = app.listen(config.port, () => {
+  console.log(`[api] listening on http://localhost:${config.port}`);
+  console.log(`[api] health: http://localhost:${config.port}/health`);
+  console.log(`[db]  ${config.databasePath}`);
+});
+
+server.on("error", (err) => {
+  console.error("[api] failed to start:", err);
+  process.exitCode = 1;
+});
+
+// Periodic sync if credentials are configured (see .env).
+startScheduler(config.sync.intervalMinutes);
+
+// Optional HTTPS listener for OAuth callbacks. Microsoft/Google will not
+// redirect to a plain-HTTP LAN address, so this is required for SSO.
+const dataDir = path.dirname(config.databasePath);
+const certPath = config.auth.tlsCertPath || path.join(dataDir, "cert.pem");
+const keyPath = config.auth.tlsKeyPath || path.join(dataDir, "key.pem");
+if (fs.existsSync(certPath) && fs.existsSync(keyPath)) {
+  https
+    .createServer({ cert: fs.readFileSync(certPath), key: fs.readFileSync(keyPath) }, app)
+    .listen(config.auth.httpsPort, () => {
+      console.log(`[api] HTTPS listening on https://0.0.0.0:${config.auth.httpsPort} (OAuth callbacks)`);
+    });
+} else {
+  console.warn("[api] no TLS certificate found — SSO callbacks over HTTP will be rejected by providers.");
+}

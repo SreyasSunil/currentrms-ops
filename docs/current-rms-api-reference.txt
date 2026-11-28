@@ -1,0 +1,569 @@
+﻿
+# Opportunities ~ Jobs & quotes
+> An Opportunity is an Enquiry, Draft, Quotation or Order. Remove participants on update with _destroy (see Getting started).
+F id,number,subject,description,store_id,project_id,member_id,billing_address_id,venue_id,tax_class_id,starts_at,ends_at,charge_starts_at,charge_ends_at,ordered_at,quote_invalid_at,state,state_name,status,status_name,use_chargeable_days,chargeable_days,open_ended_rental,invoiced,rating,revenue,customer_collecting,customer_returning,reference,external_description,delivery_instructions,owned_by,prep_starts_at,prep_ends_at,load_starts_at,load_ends_at,deliver_starts_at,deliver_ends_at,setup_starts_at,setup_ends_at,show_starts_at,show_ends_at,takedown_starts_at,takedown_ends_at,collect_starts_at,collect_ends_at,unload_starts_at,unload_ends_at,deprep_starts_at,deprep_ends_at,tag_list,assigned_surcharge_group_ids,cancellation_reason_id,cancellation_description,custom_fields,participants,charge_total,charge_excluding_tax_total,charge_including_tax_total,rental_charge_total,sale_charge_total,surcharge_total,service_charge_total,tax_total,replacement_charge_total,provisional_cost_total,actual_cost_total,predicted_cost_total,weight_total,prices_include_tax,pricing_locked,has_deal_price,auto_costing_enabled,source_opportunity_id,created_at,updated_at,owner,member,billing_address,venue,opportunity_surcharges
+> V1 behaviour (full opportunity with embedded associations by default) is retired on 15 June 2026; V2.1 returns fields, totals and meta unless you pass include[].
+@GET /opportunities/{id}|Retrieve an Opportunity|inc=owner, member, billing_address, destination, collection, venue, opportunity_surcharges, participants, opportunity_items, item_assets, return_item_assets
+@PUT /opportunities/{id}|Update an Opportunity|inc=owner, member, billing_address, destination, collection, venue, opportunity_surcharges, participants, opportunity_items, item_assets, return_item_assets|B store_id,project_id,member_id,billing_address_id,venue_id,tax_class_id,subject,description,number,starts_at,ends_at,charge_starts_at,charge_ends_at,ordered_at,quote_invalid_at,state,use_chargeable_days,chargeable_days,open_ended_rental,invoiced,rating,revenue,customer_collecting,customer_returning,reference,external_description,delivery_instructions,owned_by,prep_starts_at â€¦ deprep_ends_at (schedule dates),tag_list,assigned_surcharge_group_ids,cancellation_reason_id,cancellation_description,custom_fields,participants
+@DELETE /opportunities/{id}|Delete an Opportunity
+> List endpoint. Use filtermode to include completed/cancelled jobs. Under V2.1, line items, assets and participants are not available here; use the single-record endpoint.
+@GET /opportunities|List Opportunities|q:subject_or_description_or_number_or_member_name_or_tags_name_cont (Search on subject, description, number, member organisation name or tags) ;; filtermode ;; view_id ;; inc=owner, member, billing_address, destination, collection, venue, opportunity_surcharges, participants (V1 also: opportunity_items, item_assets, return_item_assets)
+@POST /opportunities|Create an Opportunity|B store_id,project_id,member_id,billing_address_id,venue_id,tax_class_id,subject,description,number,starts_at,ends_at,charge_starts_at,charge_ends_at,ordered_at,quote_invalid_at,state,use_chargeable_days,chargeable_days,open_ended_rental,invoiced,rating,revenue,customer_collecting,customer_returning,reference,external_description,delivery_instructions,owned_by,prep_starts_at â€¦ deprep_ends_at (schedule dates),tag_list,assigned_surcharge_group_ids,cancellation_reason_id,cancellation_description,custom_fields,participants
+> Returns a new Draft opportunity cloned from the given ID.
+@GET /opportunities/{id}/clone|Clone an Opportunity
+> Creates a new draft opportunity from a simple payload. Typically used to connect a webshop front end to Current. Supports accessories.
+@POST /opportunities/checkout|Checkout Opportunity|B opportunity,items
+> Returns the latest document for a document layout ID, or prepares a new one if the opportunity changed since.
+@GET /opportunities/{id}/prepare_document|Prepare an Opportunity Document|document_id (Document layout ID)
+@EX GET /opportunities|Opportunities updated since a given datetime
+@EX GET /opportunities|Opportunities associated with a specific invoice
+@EX GET /opportunities|Opportunities that are not cancelled
+@EX GET /opportunities|Opportunities that contain a specific asset
+@EX GET /opportunities|Opportunity by number
+@EX GET /opportunities|Opportunities by state (order) and status (not cancelled)
+@EX GET /opportunities|Opportunities (orders) for a given supplier ID
+## Workflow: change state or status
+> Enquiry â†’ Draft.
+@GET /opportunities/{id}/convert_to_draft|Convert to Draft
+> Draft â†’ Quotation.
+@GET /opportunities/{id}/convert_to_quote|Convert to Quote
+> Draft or Quotation â†’ Order.
+@GET /opportunities/{id}/convert_to_order|Convert to Order
+> Order â†’ reserved Quotation.
+@GET /opportunities/{id}/revert_to_quote|Revert to Quote
+> Open or reserved Quotation â†’ Provisional.
+@GET /opportunities/{id}/mark_as_provisional|Mark as Provisional
+> Quotation â†’ Reserved.
+@GET /opportunities/{id}/mark_as_reserved|Mark as Reserved
+> Marks a Quotation as Lost.
+@GET /opportunities/{id}/mark_as_lost|Mark as Lost
+> Marks a Quotation as Dead.
+@GET /opportunities/{id}/mark_as_dead|Mark as Dead
+> Marks a Quotation or Order as Postponed.
+@GET /opportunities/{id}/mark_as_postponed|Mark as Postponed
+> Cancels an Order (Enquiries, Drafts and Quotations can't be cancelled).
+@GET /opportunities/{id}/cancel|Cancel an Opportunity Order
+> Reinstates a Lost, Dead or Postponed opportunity, or a Cancelled Order (comes back as Open).
+@GET /opportunities/{id}/reinstate|Reinstate an Opportunity|starts_at (New start date used to recalculate end, schedule and service dates. If omitted, existing dates are kept.)
+> Re-opens a completed order.
+@GET /opportunities/{id}/reopen|Re-open an Opportunity
+> Toggles the invoiced flag. Must be an order that isn't cancelled or postponed.
+@PATCH /opportunities/{id}/toggle_invoiced|Toggle Invoiced
+> Creates sub-rental, purchase and service costs for an opportunity made before automatic costing existed.
+@GET /opportunities/{id}/enable_auto_costing|Enable Auto Costing
+> Sets a deal price on the opportunity, or on a group item if parent_opportunity_item_id is given.
+@POST /opportunities/{id}/set_deal_price|Set Deal Price|B deal_price,parent_opportunity_item_id
+@POST /opportunities/{id}/clear_deal_price|Clear Deal Price|B parent_opportunity_item_id
+## Warehouse: scan and move stock
+> Allocates stock to an item by stock_level_id or by asset/barcode number (stock_level_asset_number). If both are given, stock_level_id wins.
+@POST /opportunities/{id}/quick_allocate|Quick Allocate|B stock_level_id,stock_level_asset_number,quantity,container,free_scan,scan_with_value,mark_as_prepared,group_scan,group_type,group_id
+> Marks stock as prepared, by stock level ID or asset/barcode number.
+@POST /opportunities/{id}/quick_prepare|Quick Prepare|B stock_level_id,stock_level_asset_number,container,group_scan,group_type,group_id
+> Marks stock as booked out, by stock level ID or asset/barcode number.
+@POST /opportunities/{id}/quick_book_out|Quick Book Out|B stock_level_id,stock_level_asset_number,container,group_scan,group_type,group_id
+> Checks stock back in, by stock level ID or asset/barcode number.
+@POST /opportunities/{id}/quick_check_in|Quick Check In|B stock_level_id,stock_level_asset_number,quantity,group_scan,group_type,group_id
+> Marks the given item asset IDs as Prepared.
+@POST /opportunities/{id}/prepare|Prepare Item Assets|B array of opportunity item asset IDs
+> Sets the container for the given item asset IDs.
+@POST /opportunities/{id}/set_container|Set Container for Item Assets|B item_asset_ids,container
+> Marks service item asset IDs as Confirmed.
+@POST /opportunities/{id}/confirm|Confirm Service Item Assets|B array of opportunity item asset IDs
+> Marks the given item asset IDs as Booked Out.
+@POST /opportunities/{id}/book_out|Book Out Item Assets|B array of opportunity item asset IDs
+> Marks the given item asset IDs as Checked In (returned OK).
+@POST /opportunities/{id}/check_in|Check In Item Assets|B array of opportunity item asset IDs
+> Steps item assets back one status: Checked In â†’ Booked Out â†’ Prepared â†’ Allocated â†’ Reserved.
+@POST /opportunities/{id}/revert_status|Revert Item Asset Status|B array of opportunity item asset IDs
+> Finalises service item assets.
+@POST /opportunities/{id}/finalise_services|Finalise Service Item Assets|B array of opportunity item asset IDs
+> Sets checked-in assets to Completed where nothing is outstanding. Provide return_at (the end date if returned on time).
+@POST /opportunities/{id}/finalise|Finalise Check-In|move_outstanding (true = move unreturned assets to a new opportunity; default false) ;; complete_sales_items (true = mark unchecked sale items as sold; default false)|B return_at,move_outstanding,complete_sales_items
+
+# Opportunity Items ~ Jobs & quotes
+> A product or service line on an Opportunity.
+F id,opportunity_id,item_id,item_type,opportunity_item_type,name,transaction_type,accessory_inclusion_type,accessory_mode,quantity,revenue_group_id,rate_definition_id,service_rate_type,price,discount_percent,starts_at,ends_at,use_chargeable_days,chargeable_days,sub_rent,description,replacement_charge,weight,custom_fields,status,status_name,path,charge_total,tax_total,unit_base_charge,unit_charge,charge_amount,surcharge_amount,charging_periods,has_shortage,has_group_deal,is_in_deal,created_at,updated_at
+@GET /opportunities/{opportunity_id}/opportunity_items/{id}|Retrieve an Opportunity Item|inc=item, item_assets, rate_definition, item_surcharges
+@DELETE /opportunities/{opportunity_id}/opportunity_items/{id}|Delete an Opportunity Item
+@GET /opportunities/{opportunity_id}/opportunity_items|List Opportunity Items|inc=item, item_assets, rate_definition, item_surcharges
+> Allocates the resource in stock_level_id to this item.
+@POST /opportunities/{opportunity_id}/opportunity_items/{id}/allocate_resource|Allocate Resource|B stock_level_id
+@POST /opportunities/{opportunity_id}/opportunity_items/{id}/deallocate_resource|Deallocate Resource|B stock_level_id
+@EX GET /opportunity_items|Opportunity items with an asset in a container
+@EX GET /opportunity_items|Opportunity items for a given member
+
+# Opportunity Item Assets ~ Jobs & quotes
+> A stock allocation (specific asset or bulk quantity) for an Opportunity Item.
+F id,opportunity_item_id,stock_level_id,supplier_id,status,status_name,quantity,quantity_allocated,quantity_returned,quantity_sold,container,stock_level_asset_number,stock_level_member_id,stock_level,supplier,has_shortage,sub_rent,opportunity_cost
+@GET /opportunities/{opportunity_id}/opportunity_items/{opportunity_item_id}/opportunity_item_assets/{id}|Retrieve an Item Asset
+@GET /opportunities/{opportunity_id}/opportunity_items/{opportunity_item_id}/opportunity_item_assets|List Item Assets
+
+# Opportunity Costs ~ Jobs & quotes
+> A cost (sub-hire, purchase, crew, etc.) recorded against an Opportunity.
+F id,opportunity_id,opportunity_item_asset_id,cost_date,subject,description,reference,cost_group_id,cost_group_name,provisional_cost,actual_cost,member_id,supplier_reference,rate_definition_id,service_rate_type,starts_at,ends_at,use_chargeable_days,chargeable_days,is_manual_cost,charging_periods,member,created_at,updated_at
+@GET /opportunities/{opportunity_id}/opportunity_costs/{id}|Retrieve an Opportunity Cost
+@GET /opportunities/{opportunity_id}/opportunity_costs|List Opportunity Costs|q:subject_or_description_or_reference_cont (Search on subject, description or reference)
+@POST /opportunities/{opportunity_id}/opportunity_costs|Create an Opportunity Cost|B opportunity_id,opportunity_item_asset_id,cost_date,subject,description,reference,cost_group_id,provisional_cost,actual_cost,member_id,supplier_reference,rate_definition_id,service_rate_type,starts_at,ends_at,use_chargeable_days,chargeable_days
+
+# Opportunity Documents ~ Jobs & quotes
+> Read-only snapshot taken when a document layout (quote, delivery noteâ€¦) was previewed, including approval/e-signature status.
+F id,opportunity_id,document_id,data,status,approved_declined_at,view_count,last_view_at,comment,signed_by,signature,remote_ip,user_agent,uuid,created_at,updated_at
+@GET /opportunity_documents/{id}|Retrieve an Opportunity Document
+@GET /opportunity_documents/{id}.pdf|Retrieve as PDF
+@GET /opportunity_documents|List Opportunity Documents|opportunity_id (Opportunity record ID)
+
+# Projects ~ Jobs & quotes
+> A collection of Opportunities. Remove participants on update with _destroy.
+F id,store_id,member_id,billing_address_id,venue_id,tax_class_id,name,description,starts_at,ends_at,project_invoicing,reference,owned_by,custom_fields,participants,status,status_name,icon,owner,member,billing_address,venue,opportunities,created_at,updated_at
+@GET /projects/{id}|Retrieve a Project
+@PUT /projects/{id}|Update a Project|B store_id,member_id,billing_address_id,venue_id,tax_class_id,name,description,starts_at,ends_at,project_invoicing,reference,owned_by,custom_fields,participants
+@DELETE /projects/{id}|Delete a Project
+@GET /projects|List Projects|q:name_or_member_name_or_tags_name_cont (Search on name, organisation name or tags) ;; filtermode
+@POST /projects|Create a Project|B store_id,member_id,billing_address_id,venue_id,tax_class_id,name,description,starts_at,ends_at,project_invoicing,reference,owned_by,custom_fields,participants
+@GET /projects/{id}/prepare_document|Prepare a Project Document|document_id (Document layout ID)
+
+# Project Documents ~ Jobs & quotes
+> Read-only snapshot of a previewed project document.
+F id,project_id,document_id,data,created_at,updated_at
+@GET /project_documents/{id}|Retrieve a Project Document
+@GET /project_documents/{id}.pdf|Retrieve as PDF
+@GET /project_documents|List Project Documents|project_id (Project record ID)
+
+# Invoices/Credits ~ Billing & tax
+> Header record for an Invoice or Credit Note.
+F id,number,subject,description,store_id,member_id,billing_address_id,venue_id,tax_class_id,invoice_type,invoice_type_name,invoiced_at,due_at,status,status_name,reference,external_description,owned_by,charge_total,charge_excluding_tax_total,charge_including_tax_total,tax_total,prices_include_tax,custom_fields,owner,member,billing_address,venue,invoice_taxes,created_at,updated_at
+@GET /invoices/{id}|Retrieve an Invoice/Credit|inc=owner, member, billing_address, destination, venue, invoice_taxes, tax_class, invoice_items
+@GET /invoices|List Invoices/Credits|q:subject_or_number_or_description_or_member_name_or_tags_name_cont (Search on subject, number, description, organisation name or tags) ;; filtermode ;; inc=owner, member, billing_address, destination, venue, invoice_taxes, tax_class, invoice_items
+> Creates an invoice from an opportunity (full or part invoice).
+@POST /invoices|Create an Invoice/Credit|B opportunity_id,group_by,part_invoice_type,part_invoice_amount,invoice
+@EX GET /invoices|Invoices for an Opportunity
+> Returns the latest invoice document for a layout, or prepares a new one if the invoice changed.
+@GET /invoices/{id}/prepare_document|Prepare an Invoice Document|document_id (Document layout ID)
+## Invoice workflow
+> Sets status to Issued and assigns the next number from your sequence.
+@GET /invoices/{id}/issue|Issue an Invoice/Credit
+> Issued â†’ Paid.
+@GET /invoices/{id}/mark_paid|Mark as Paid
+> Paid â†’ Issued.
+@GET /invoices/{id}/mark_unpaid|Mark as Unpaid
+> Issued â†’ Void.
+@GET /invoices/{id}/void|Void an Invoice
+> Void â†’ Issued.
+@GET /invoices/{id}/unvoid|Unvoid an Invoice
+> Creates a credit note for this invoice.
+@POST /invoices/{id}/credit|Credit an Invoice
+> Posts the invoice/credit to your connected accounting integration.
+@POST /invoices/{id}/post|Post to Accounting
+
+# Invoice Items ~ Billing & tax
+> A line on an Invoice or Credit Note.
+F id,invoice_id,source_id,source_type,invoiceable_id,invoiceable_type,invoiceable_name,invoice_item_type,invoice_item_type_name,name,description,transaction_type,transaction_type_name,tax_class_id,revenue_group_id,rate_definition_id,service_rate_type,charge_starts_at,charge_ends_at,use_chargeable_days,chargeable_days,quantity,price,discount_percent,path,charge_total,tax_total,unit_base_charge,taxable_charge_amount,tax_amount,charge_excluding_tax_total,charge_including_tax_total,posting_revenue_group_id,custom_fields,charging_period,created_at,updated_at
+@GET /invoices/{invoice_id}/invoice_items/{id}|Retrieve an Invoice Item
+@GET /invoices/{invoice_id}/invoice_items|List Invoice Items
+
+# Invoice Transactions ~ Billing & tax
+> A payment or refund recorded against an Invoice or Credit Note.
+F id,member_id,opportunity_id,invoice_id,transaction_type,transaction_type_name,transaction_at,payment_method_id,payment_method_name,reference,amount,member,created_at
+@GET /invoices/{invoice_id}/member_transactions/{id}|Retrieve a Transaction
+@GET /invoices/{invoice_id}/member_transactions|List Transactions
+
+# Invoice Documents ~ Billing & tax
+> Read-only snapshot of a previewed invoice document.
+F id,invoice_id,document_id,data,created_at,updated_at
+@GET /invoice_documents/{id}|Retrieve an Invoice Document
+@GET /invoice_documents/{id}.pdf|Retrieve as PDF
+@GET /invoice_documents|List Invoice Documents|invoice_id (Invoice record ID)
+
+# Organisation Tax Classes ~ Billing & tax
+> Determines tax rules and rates for an organisation (customer).
+F id,name
+@GET /organisation_tax_classes/{id}|Retrieve
+@PUT /organisation_tax_classes/{id}|Update|B name
+@DELETE /organisation_tax_classes/{id}|Delete
+@GET /organisation_tax_classes|List|q:name_cont
+@POST /organisation_tax_classes|Create|B name
+
+# Product Tax Classes ~ Billing & tax
+> Determines tax rules and rates for a product.
+F id,name
+@GET /product_tax_classes/{id}|Retrieve
+@PUT /product_tax_classes/{id}|Update|B name
+@DELETE /product_tax_classes/{id}|Delete
+@GET /product_tax_classes|List|q:name_cont
+@POST /product_tax_classes|Create|B name
+
+# Discount Categories ~ Billing & tax
+> Read-only. Rules and mappings that decide whether a discount percentage applies during order and invoice entry.
+F id,name,active,discount_rules,created_at,updated_at
+@GET /discount_categories/{id}|Retrieve a Discount Category
+@GET /discount_categories|List Discount Categories|q:name_cont
+
+# Products ~ Products & rates
+> A product you rent or sell.
+F id,name,tag_list,description,allowed_stock_type,allowed_stock_type_name,stock_method,stock_method_name,buffer_percent,post_rent_unavailability,replacement_charge,weight,barcode,active,accessory_only,discountable,rental_rate,sale_rate,product_group_id,tax_class_id,rental_revenue_group_id,sale_revenue_group_id,sub_rental_cost_group_id,sub_rental_price,sub_rental_rate_definition_id,purchase_cost_group_id,purchase_price,assigned_inspection_ids,country_of_origin_id,custom_fields,product_group,tax_class,icon,accessories,alternative_products,attachments,product_surcharges,rental_rates,sale_rates,item_inspections,created_at,updated_at
+@GET /products/{id}|Retrieve a Product|inc=accessories, icon, product_group
+@PUT /products/{id}|Update a Product|B name,tag_list,description,allowed_stock_type,stock_method,buffer_percent,post_rent_unavailability,replacement_charge,weight,barcode,active,accessory_only,discountable,rental_rate,sale_rate,product_group_id,tax_class_id,rental_revenue_group_id,sale_revenue_group_id,sub_rental_cost_group_id,sub_rental_price,sub_rental_rate_definition_id,purchase_cost_group_id,purchase_price,assigned_inspection_ids,country_of_origin_id,custom_fields
+@DELETE /products/{id}|Delete a Product
+@GET /products/{id}/clone|Clone a Product
+@GET /products|List Products|q:name_or_product_group_name_or_tags_name_cont (Search on name, product group or tags) ;; filtermode ;; view_id ;; inc=accessories
+@POST /products|Create a Product|B name,tag_list,description,allowed_stock_type,stock_method,buffer_percent,post_rent_unavailability,replacement_charge,weight,barcode,active,accessory_only,discountable,rental_rate,sale_rate,product_group_id,tax_class_id,rental_revenue_group_id,sale_revenue_group_id,sub_rental_cost_group_id,sub_rental_price,sub_rental_rate_definition_id,purchase_cost_group_id,purchase_price,assigned_inspection_ids,country_of_origin_id,custom_fields,icon
+@GET /products/{id}/prepare_document|Prepare a Product Document|document_id (Document layout ID)
+@GET /products/{id}/prepare_document.pdf|Prepare a Product Document PDF|document_id (Document layout ID)
+@EX GET /products|Rental availability for a period other than today
+@EX GET /products|Products matching an accessory product name
+@EX GET /products|Rental-only products
+@EX GET /products|Products with a tag in a Product Group
+
+# Product Groups ~ Products & rates
+> A folder that groups Products.
+F id,name,description,custom_fields,icon,created_at,updated_at
+@GET /product_groups/{id}|Retrieve a Product Group
+@PUT /product_groups/{id}|Update a Product Group|B name,description,custom_fields
+@DELETE /product_groups/{id}|Delete a Product Group
+@GET /product_groups|List Product Groups|q:name_or_description_cont
+@POST /product_groups|Create a Product Group|B name,description,custom_fields,icon
+
+# Accessories ~ Products & rates
+> A product automatically included with a parent product when it is rented or sold.
+F id,related_id,related_type,related_name,parent_transaction_type,item_transaction_type,inclusion_type,inclusion_type_name,mode,mode_name,quantity,zero_priced,sort_order,relatable_id,relatable_type,created_at,updated_at
+@GET /products/{product_id}/accessories/{id}|Retrieve an Accessory
+@PUT /products/{product_id}/accessories/{id}|Update an Accessory|B related_id,related_type,parent_transaction_type,item_transaction_type,inclusion_type,mode,quantity,zero_priced,sort_order
+@GET /products/{product_id}/accessories|List Accessories
+@POST /products/{product_id}/accessories|Create an Accessory|B related_id,related_type,parent_transaction_type,item_transaction_type,inclusion_type,mode,quantity,zero_priced,sort_order
+
+# Rates ~ Products & rates
+> A sale or rental price for a product (per store, with optional date range and price categories).
+F id,store_id,store_name,transaction_type,transaction_type_name,rate_definition_id,rate_definition_name,starts_at,ends_at,price,category_prices
+@GET /products/{product_id}/rates/{id}|Retrieve a Rate
+@PUT /products/{product_id}/rates/{id}|Update a Rate|B store_id,transaction_type,rate_definition_id,starts_at,ends_at,price,category_prices
+@GET /products/{product_id}/rates|List Rates
+@POST /products/{product_id}/rates|Create a Rate|B store_id,transaction_type,rate_definition_id,starts_at,ends_at,price,category_prices
+
+# Rate Definitions ~ Products & rates
+> Configuration for how rentals are charged (based on a rate engine).
+F id,rate_engine_id,name,config,rate_engine,created_at,updated_at
+@GET /rate_definitions/{id}|Retrieve a Rate Definition
+@GET /rate_definitions|List Rate Definitions
+
+# Supplier Costs ~ Products & rates
+> Default cost when sub-renting or purchasing a product, or sub-contracting a service.
+F id,item_id,member_id,member_name,transaction_type,transaction_type_name,price,rate_definition_id,rate_definition_name,day_price,hour_price,distance_price,flat_rate_price
+@GET /products/{product_id}/supplier_costs/{id}|Retrieve (product)
+@PUT /products/{product_id}/supplier_costs/{id}|Update (product)|B price,rate_definition_id
+@DELETE /products/{product_id}/supplier_costs/{id}|Delete (product)
+@GET /products/{product_id}/supplier_costs|List (product)
+@POST /products/{product_id}/supplier_costs|Create (product)|B price,rate_definition_id,member_id,transaction_type
+@GET /services/{service_id}/supplier_costs/{id}|Retrieve (service)
+@PUT /services/{service_id}/supplier_costs/{id}|Update (service)|B day_price,hour_price,distance_price,flat_rate_price
+@DELETE /services/{service_id}/supplier_costs/{id}|Delete (service)
+@GET /services/{service_id}/supplier_costs|List (service)
+@POST /services/{service_id}/supplier_costs|Create (service)|B day_price,hour_price,distance_price,flat_rate_price,member_id
+
+# Product Revenue ~ Products & rates
+> Revenue earned by a product.
+F id,item_id,store_id,stock_level_id,revenue_group_id,surcharge_id,member_id,invoice_id,source_id,source_type,ordered_at,invoiced_at,charge_starts_at,charge_ends_at,chargeable_days,revenue_type,quantity,amount,created_at,updated_at
+@GET /products/{product_id}/product_revenues/{id}|Retrieve a Product Revenue
+@GET /products/{product_id}/product_revenues|List Product Revenues
+
+# Product Availability ~ Stock & warehouse
+> Query stock quantities for a date period, for a product group or a single product. Rental availability is a diary (past and future); sales stock is based on totals. Results are integer arrays with one entry per availability period. Granularity depends on your system availability period and the length of days_period: Hourly system: 1 day = hourly, 2â€“7 days = quarter-days, 8â€“21 = half-days, over 21 = days. Quarter-day system: up to 7 = quarter-days, 8â€“21 = half-days, over 21 = days. Half-day system: up to 21 = half-days, then days. Day system: always days.
+F product_id,product_name,stock_method,buffer_percent,availability_period,starts_at,ends_at,store_quantity_held,quantity_held,quantity_booked,quantity_unavailable,quantity_available,quantity_sub_rent,quantity_quoted,quantity_post_rent,product_bookings
+@POST /availability/group|Group availability|B product_group_id,store_ids,starts_at,days_period,tag_array,shortages_only,rental_sale,include_quoted
+@POST /availability/product|Product availability|B product_id,store_ids,starts_at,days_period
+
+# Product Inventories ~ Stock & warehouse
+> A simplified product with today's availability and pricing. store_id: omit = first active store; one ID = that store; an array = first store's figures plus store_quantities for each. Add starts_at/ends_at to get rental availability for those dates instead of today.
+F id,name,description,icon_url,product_group_name,product_group_id,rental_allowed?,can_rent?,has_stock?,store_id,rental_quantity_held,rental_quantity_unavailable,rental_quantity_booked,rental_quantity_sub_rent,rental_quantity_available,rental_price,rental_lead_charge_period_name,sale_allowed?,can_sell?,sale_quantity_held,sale_quantity_allocated,sale_quantity_available,sale_price,stock_method,buffer_percent,replacement_charge,weight,barcode,active,tax_class_id,store_quantities,custom_fields
+@GET /product_inventories|List Product Inventories|q:name_or_product_group_name_or_product_tags_name_cont ;; store_id (Store ID or array of IDs) ;; starts_at (Start of rental availability window) ;; ends_at (End of rental availability window) ;; filtermode (e.g. rental)
+
+# Stock Levels ~ Stock & warehouse
+> Bulk stock quantity, or a single serialised asset, for a product at a store.
+F id,item_id,item_name,store_id,store_name,member_id,asset_number,serial_number,location,stock_type,stock_type_name,stock_category,stock_category_name,quantity_held,quantity_allocated,quantity_unavailable,quantity_on_order,starts_at,ends_at,container_stock_level_id,container_mode,icon,custom_fields
+@GET /products/{product_id}/stock_levels/{id}|Retrieve a Stock Level
+@PUT /products/{product_id}/stock_levels/{id}|Update a Stock Level|B store_id,asset_number,serial_number,location,stock_type,opening_at,opening_balance,quantity_held,asset_number_mode,icon,custom_fields
+@DELETE /products/{product_id}/stock_levels/{id}|Delete a Stock Level
+@GET /products/{product_id}/stock_levels|List Stock Levels (one product)|inc=item, icon
+@POST /products/{product_id}/stock_levels|Create a Stock Level|B store_id,asset_number,serial_number,location,stock_type,opening_at,opening_balance,quantity_held,asset_number_mode,icon,custom_fields
+@GET /stock_levels|List Stock Levels (all products & services)|inc=item, icon
+@EX GET /stock_levels|Stock levels by asset number
+
+# Stock Transactions ~ Stock & warehouse
+> An increase or decrease of stock on a Stock Level.
+F id,stock_level_id,store_id,transaction_at,transaction_type,transaction_type_name,quantity,quantity_move,description,source_id,source_type,manual,created_at,updated_at
+@GET /products/{product_id}/stock_levels/{stock_level_id}/stock_transactions/{id}|Retrieve a Stock Transaction
+@PUT /products/{product_id}/stock_levels/{stock_level_id}/stock_transactions/{id}|Update a Stock Transaction|B transaction_at,quantity,description
+@DELETE /products/{product_id}/stock_levels/{stock_level_id}/stock_transactions/{id}|Delete a Stock Transaction
+@GET /products/{product_id}/stock_levels/{stock_level_id}/stock_transactions|List Stock Transactions
+@POST /products/{product_id}/stock_levels/{stock_level_id}/stock_transactions|Create a Stock Transaction|B transaction_at,quantity,description,transaction_type
+@EX GET /stock_transactions|Stock transactions for multiple products by ID
+
+# Store Transfers ~ Stock & warehouse
+> Moves stock for a stock level from one store to another.
+F id,stock_level_id,store_id,transaction_at,transaction_type,quantity,quantity_move,description,created_at
+@POST /products/{product_id}/stock_levels/{stock_level_id}/store_transfer|Create a Store Transfer|B transaction_at,quantity,description,to_store_id,to_location
+
+# Stock Bookings ~ Stock & warehouse
+> A booking of an asset (product) or resource (service), from an Opportunity, Quarantine or Activity.
+F id,item_id,store_id,stock_level_id,member_id,booking_id,booking_type,booking_mask,opportunity_id,return_item_asset_id,firm,sub_rent,active,starts_at,ends_at,quantity,container_stock_level_id
+@GET /stock_bookings/{id}|Retrieve a Stock Booking
+@GET /stock_bookings|List Stock Bookings
+@EX GET /stock_bookings|Bookings for products in a product group
+@EX GET /stock_bookings|Firm bookings for a stock level on active opportunities
+
+# Serialised Components ~ Stock & warehouse
+> Which stock levels (non-stock, bulk or serialised) are inside a serialised container (e.g. a flight case).
+F id,container_stock_level_id,component_stock_level_id,quantity
+@GET /products/{product_id}/stock_levels/{stock_level_id}/serialised_components/{id}|Retrieve a Component
+@DELETE /products/{product_id}/stock_levels/{stock_level_id}/serialised_components/{id}|Delete a Component
+@GET /products/{product_id}/stock_levels/{stock_level_id}/serialised_components|List Components
+@POST /products/{product_id}/stock_levels/{stock_level_id}/serialised_components/add|Create or add to a container|B component_stock_level_id,quantity,container_mode
+@POST /products/{product_id}/stock_levels/{stock_level_id}/serialised_components/{id}/remove|Remove from a container|B quantity
+
+# Stock/Inventory Checks ~ Stock & warehouse
+> An in-progress or completed stock count.
+F id,store_id,stock_check_at,item_id,product_group_id,allowed_stock_type,tag_filter,subject,status,auto_return_bookings,created_at,updated_at
+@GET /stock_checks/{id}|Retrieve a Stock Check
+@PUT /stock_checks/{id}|Update a Stock Check|B store_id,stock_check_at,item_id,product_group_id,allowed_stock_type,tag_filter,subject,status,auto_return_bookings
+@DELETE /stock_checks/{id}|Delete a Stock Check
+@GET /stock_checks|List Stock Checks
+@POST /stock_checks|Create a Stock Check|B store_id,stock_check_at,item_id,product_group_id,allowed_stock_type,tag_filter,subject,status,auto_return_bookings
+> Returns the check as CSV.
+@GET /stock_checks/{id}/export|Export a Stock Check
+> Processes the check in the background, creating stock transactions for differences. Status becomes 2 (completed) when done.
+@GET /stock_checks/{id}/submit|Submit a Stock Check
+> Reverts in the background, deleting the stock transactions it created. Status becomes 9 (cancelled).
+@GET /stock_checks/{id}/revert|Revert a Stock Check
+> Recalculates held/booked/available quantities (counted quantities unchanged) to reflect changes made during the check.
+@GET /stock_checks/{id}/recalculate|Recalculate a Stock Check
+
+# Stock/Inventory Check Items ~ Stock & warehouse
+> A stock level to be counted as part of a Stock Check.
+F id,stock_check_id,stock_level_id,quantity_counted,quantity_held,quantity_booked,quantity_available,created_at,updated_at
+@GET /stock_checks/{stock_check_id}/stock_check_items/{id}|Retrieve a Check Item
+@PUT /stock_checks/{stock_check_id}/stock_check_items/{id}|Update a Check Item|B stock_check_id,stock_level_id,quantity_counted
+@GET /stock_checks/{stock_check_id}/stock_check_items|List Check Items
+@POST /stock_checks/{stock_check_id}/stock_check_items|Create a Check Item|B stock_level_id,asset_number,quantity_counted
+
+# Quarantines ~ Stock & warehouse
+> A period when a product is unavailable (e.g. damaged or lost).
+F id,item_id,store_id,stock_level_id,owned_by,reference,description,starts_at,ends_at,quantity,quantity_out,quarantine_type,name,active,source_id,source_type,return_item_asset_id,supplier_id,custom_fields,owner,item,store,stock_level,supplier,quarantine_transactions,created_at,updated_at
+@GET /quarantines/{id}|Retrieve a Quarantine
+@PUT /quarantines/{id}|Update a Quarantine|B item_id,store_id,stock_level_id,owned_by,reference,description,starts_at,ends_at,quantity,custom_fields,quarantine_type,open_ended
+@DELETE /quarantines/{id}|Delete a Quarantine
+@POST /quarantines/{id}/complete|Complete a Quarantine|B transaction_type,ends_at,quantity
+@GET /quarantines|List Quarantines|filtermode
+@POST /quarantines|Create a Quarantine|B item_id,store_id,stock_level_id,owned_by,reference,description,starts_at,ends_at,quantity,custom_fields,quarantine_type,open_ended
+@GET /quarantines/{id}/prepare_document|Prepare a Quarantine Document|document_id (Document layout ID)
+@GET /quarantines/{id}/prepare_document.pdf|Prepare a Quarantine Document PDF|document_id (Document layout ID)
+@EX GET /quarantines|Quarantines for a specific Product
+@EX GET /quarantines|Quarantines for a specific Stock Level
+
+# Inspections ~ Stock & warehouse
+> A test or inspection to carry out periodically on serialised rental assets. Task list field_type: 0 = String, 1 = Number, 2 = Boolean.
+F id,name,mandatory,active,auto_pass,schedule_type,schedule_interval,task_list,created_at,updated_at
+@GET /inspections/{id}|Retrieve an Inspection
+@PUT /inspections/{id}|Update an Inspection|B name,mandatory,active,auto_pass,schedule_type,schedule_interval,task_list
+@DELETE /inspections/{id}|Delete an Inspection
+@GET /inspections|List Inspections|q:name_cont
+@POST /inspections|Create an Inspection|B name,mandatory,active,auto_pass,schedule_type,schedule_interval,task_list
+
+# Inspection Results ~ Stock & warehouse
+> A recorded inspection result.
+F id,inspection_id,stock_level_id,inspection_at,passed,description,task_list_results,created_by,updated_by,created_at,updated_at
+@GET /inspection_results/{id}|Retrieve a Result
+@PUT /inspection_results/{id}|Update a Result|B inspection_id,stock_level_id,inspection_at,passed,description,created_by,task_list_results
+@DELETE /inspection_results/{id}|Delete a Result
+@GET /inspection_results|List Results|q:stock_level_id (Results for a given stock level)
+@POST /inspection_results|Create a Result|B inspection_id,stock_level_id,inspection_at,passed,description,created_by,task_list_results
+
+# Stores ~ Stock & warehouse
+> A location that holds stock (a branch or warehouse).
+F id,name,country_id,region_id,street,city,county,postcode
+@GET /stores/{id}|Retrieve a Store
+@PUT /stores/{id}|Update a Store|B country_id,region_id,name,street,city,county,postcode,icon
+@GET /stores|List Stores
+@POST /stores|Create a Store|B country_id,region_id,name,street,city,county,postcode,icon
+
+# Services ~ Services & crew
+> A resource-based service you provide (e.g. lighting engineer, transport).
+F id,name,tag_list,description,active,track_shortages,tax_class_id,service_revenue_group_id,service_type_id,internal_service_cost_group_id,external_service_cost_group_id,day_price,hour_price,distance_price,flat_rate_price,day_cost,hour_cost,distance_cost,flat_rate_cost,custom_fields,tax_class,service_type,icon,attachments,created_at,updated_at
+@GET /services/{id}|Retrieve a Service
+@PUT /services/{id}|Update a Service|B name,tag_list,description,active,track_shortages,tax_class_id,service_revenue_group_id,service_type_id,internal_service_cost_group_id,external_service_cost_group_id,day_price,hour_price,distance_price,flat_rate_price,day_cost,hour_cost,distance_cost,flat_rate_cost,custom_fields,icon
+@DELETE /services/{id}|Delete a Service
+@GET /services|List Services|q:name_or_tags_name_cont
+@POST /services|Create a Service|B name,tag_list,description,active,track_shortages,tax_class_id,service_revenue_group_id,service_type_id,internal_service_cost_group_id,external_service_cost_group_id,day_price,hour_price,distance_price,flat_rate_price,day_cost,hour_cost,distance_cost,flat_rate_cost,custom_fields,icon
+
+# Service Resources ~ Services & crew
+> A bookable member (crew, vehicleâ€¦) who can perform a service at one or more stores for a given cost. You can list several stores when creating; to add stores later, use Update, not a second Create.
+F service_id,service_name,member_id,member_name,day_cost,hour_cost,distance_cost,flat_rate_cost,resource_stock_levels
+@GET /services/{service_id}/service_resources/{member_id}|Retrieve a Service Resource
+@PUT /services/{service_id}/service_resources/{member_id}|Update a Service Resource|B day_cost,hour_cost,distance_cost,flat_rate_cost,resource_stock_levels
+@DELETE /services/{service_id}/service_resources/{member_id}|Delete a Service Resource
+@GET /services/{service_id}/service_resources|List Service Resources
+@POST /services/{service_id}/service_resources|Create a Service Resource|B member_id,day_cost,hour_cost,distance_cost,flat_rate_cost,resource_stock_levels
+
+# Service Stock Levels ~ Services & crew
+> Resources linked to a service. member_id points to a User, Contact, Venue or Vehicle (look it up via Members).
+F id,item_id,item_name,store_id,store_name,member_id,stock_type,stock_category,quantity_held,quantity_allocated,starts_at,ends_at,custom_fields
+@GET /services/{service_id}/stock_levels/{id}|Retrieve
+@PUT /services/{service_id}/stock_levels/{id}|Update|B store_id,member_id,starts_at,ends_at
+@GET /services/{service_id}/stock_levels|List
+@POST /services/{service_id}/stock_levels|Create|B store_id,member_id,starts_at,ends_at
+
+# Vehicles ~ Services & crew
+> A form of transport that can be allocated to a service booking.
+F id,uuid,name,membership_type,membership_id,description,active,bookable,tag_list,custom_fields,membership,icon,created_at,updated_at
+@GET /vehicles/{id}|Retrieve a Vehicle
+@PUT /vehicles/{id}|Update a Vehicle|B name,membership_type,description,active,bookable,tag_list,custom_fields,membership,icon
+@DELETE /vehicles/{id}|Delete a Vehicle
+@GET /vehicles|List Vehicles
+@POST /vehicles|Create a Vehicle|B name,membership_type,description,active,bookable,tag_list,custom_fields,membership,icon
+
+# Members ~ People & CRM
+> An Organisation, Contact, User or Venue. Remove emails, phones, links or addresses on update with _destroy.
+F id,uuid,name,description,active,bookable,location_type,locale,membership_type,membership_id,membership,lawful_basis_type_id,sale_tax_class_id,purchase_tax_class_id,tag_list,custom_fields,primary_address,emails,phones,links,addresses,service_stock_levels,day_cost,hour_cost,distance_cost,flat_rate_cost,icon,child_members,parent_members,created_at,updated_at
+@GET /members/{id}|Retrieve a Member
+@PUT /members/{id}|Update a Member|B name,description,active,bookable,location_type,locale,membership_type,lawful_basis_type_id,sale_tax_class_id,purchase_tax_class_id,tag_list,custom_fields,membership,primary_address,emails,phones,links,addresses,service_stock_levels,day_cost,hour_cost,distance_cost,flat_rate_cost,icon,child_members,parent_members
+@DELETE /members/{id}|Delete a Member
+@GET /members|List Members|q:name_or_primary_address_street_or_work_phone_number_or_work_email_address_or_identity_email_or_tags_name_cont (Search on name, street, work phone, work email, user email or tags) ;; filtermode ;; view_id
+@POST /members|Create a Member|B name,description,active,bookable,location_type,locale,membership_type,lawful_basis_type_id,sale_tax_class_id,purchase_tax_class_id,tag_list,custom_fields,membership,primary_address,emails,phones,links,addresses,service_stock_levels,day_cost,hour_cost,distance_cost,flat_rate_cost,icon,child_members,parent_members
+> Clones a Contact, Organisation or Venue (Users can't be cloned).
+@GET /members/{id}/copy|Clone a Member
+@GET /members/{id}/prepare_document|Prepare a Member Document|document_id (Document layout ID)
+@GET /members/{id}/prepare_document.pdf|Prepare a Member Document PDF|document_id (Document layout ID)
+@EX POST /members|Create a Contact linked to a parent Organisation|B name,membership_type,membership,emails,parent_members
+@EX GET /members|Organisations by number
+@EX GET /members|Members by work email
+@EX GET /members|Contacts by department
+
+# Activities ~ People & CRM
+> A diary task (call, meeting, to-do) linked to a record and assigned to people. Remove participants on update with _destroy.
+F id,subject,description,location,regarding_id,regarding_type,owned_by,starts_at,ends_at,priority,type_id,activity_type_name,status_id,activity_status_name,completed,time_status,time_status_name,custom_fields,participants,regarding,owner,created_at,updated_at
+@GET /activities/{id}|Retrieve an Activity|inc=regarding, owner, opportunity_item_asset, participants
+@PUT /activities/{id}|Update an Activity|inc=regarding, owner, opportunity_item_asset, participants|B subject,description,location,regarding_id,regarding_type,owned_by,starts_at,ends_at,priority,type_id,status_id,completed,time_status,custom_fields,participants
+@DELETE /activities/{id}|Delete an Activity
+@GET /activities|List Activities|q:subject_or_description_or_location_or_tags_name_cont (Search on subject, description, location or tags) ;; filtermode (e.g. pending, completed, all) ;; view_id ;; inc=regarding, owner, opportunity_item_asset, participants
+@POST /activities|Create an Activity|B subject,description,location,regarding_id,regarding_type,owned_by,starts_at,ends_at,priority,type_id,status_id,completed,time_status,custom_fields,participants
+@EX GET /activities|Activities for a record in a time window
+@EX POST /activities|Simple activity on an Opportunity for a contact|B subject,description,starts_at,ends_at,regarding_type,regarding_id,owned_by,participants
+
+# Discussions ~ People & CRM
+> A thread of comments on any record (organisation, product, opportunity, invoiceâ€¦). Remove participants on update with _destroy.
+F id,discussable_id,discussable_type,subject,last_comment_id,reply_count,participants,created_by,updated_by,created_at,updated_at
+@GET /discussions/{id}|Retrieve a Discussion
+@PUT /discussions/{id}|Update a Discussion|B discussable_id,discussable_type,subject,participants
+@DELETE /discussions/{id}|Delete a Discussion
+@GET /discussions|List Discussions|q:subject_cont
+@POST /discussions|Create a Discussion|B discussable_id,discussable_type,subject,first_comment,participants,created_by
+
+# Discussion Comments ~ People & CRM
+> A comment inside a Discussion.
+F id,discussion_id,remark,html,first,created_by,updated_by,created_at,updated_at
+@GET /discussions/{discussion_id}/comments/{id}|Retrieve a Comment
+@PUT /discussions/{discussion_id}/comments/{id}|Update a Comment|B remark,html
+@GET /discussions/{discussion_id}/comments|List Comments
+@POST /discussions/{discussion_id}/comments|Create a Comment|B remark,html,created_by
+
+# Attachments ~ People & CRM
+> An uploaded file attached to a record.
+F id,attachable_id,attachable_type,name,description,attachment_file_name,attachment_content_type,attachment_file_size,attachment_url,attachment_thumb_url,created_at,updated_at
+@GET /attachments/{id}|Retrieve an Attachment
+@PUT /attachments/{id}|Update an Attachment|B name,description
+@DELETE /attachments/{id}|Delete an Attachment
+@GET /attachments|List Attachments|q:name_or_attachment_file_name_cont
+@POST /attachments|Create an Attachment|B attachable_id,attachable_type,name,description,attachment,attachment_link_url
+
+# Purchase Orders ~ Purchasing
+> A supplier order. Supports foreign currency (currency_code, exchange_rate, base totals).
+F id,number,subject,description,store_id,member_id,supplier_address_id,venue_id,tax_class_id,ordered_at,delivery_at,expected_at,expected_note,return_at,state,state_name,status,status_name,self_collecting,self_returning,reference,external_description,delivery_instructions,delivery_attention,delivery_telephone,owned_by,authorised_by,authorised_at,currency_code,base_currency_code,exchange_rate,tag_list,charge_total,tax_total,base_charge_total,base_tax_total,weight_total,owner,member,supplier_address,venue,created_at,updated_at
+@GET /purchase_orders/{id}|Retrieve a Purchase Order|inc=owner, member, supplier_address, venue, participants, purchase_order_items
+@GET /purchase_orders|List Purchase Orders|q:subject_cont ;; inc=owner, member, supplier_address, venue, participants, purchase_order_items
+
+# Purchase Order Documents ~ Purchasing
+> Read-only snapshot of a previewed purchase order document.
+F id,purchase_order_id,document_id,data,created_at,updated_at
+@GET /purchase_order_documents/{id}|Retrieve a PO Document
+@GET /purchase_order_documents/{id}.pdf|Retrieve as PDF
+@GET /purchase_order_documents|List PO Documents|purchase_order_id (Purchase Order record ID)
+
+# Custom Fields ~ Setup & lookups
+> A custom data attribute on a module (products, opportunities, membersâ€¦). Its ID is what you use in q[ID_predicate] searches.
+F id,name,description,module_type,sort_order,field_type,list_name_id,custom_field_group_id,settings,document_layout_name,created_at,updated_at
+@GET /custom_fields/{id}|Retrieve a Custom Field
+@PUT /custom_fields/{id}|Update a Custom Field|B name,description,module_type,sort_order,field_type,list_name_id,custom_field_group_id,settings
+@DELETE /custom_fields/{id}|Delete a Custom Field
+@GET /custom_fields|List Custom Fields|q:name_or_description_cont
+@POST /custom_fields|Create a Custom Field|B name,description,module_type,sort_order,field_type,list_name_id,custom_field_group_id,settings
+
+# Custom Field Groups ~ Setup & lookups
+> A container that groups Custom Fields.
+F id,name,description,sort_order,created_at,updated_at
+@GET /custom_field_groups/{id}|Retrieve a Group
+@PUT /custom_field_groups/{id}|Update a Group|B name,description,sort_order
+@DELETE /custom_field_groups/{id}|Delete a Group
+@GET /custom_field_groups|List Groups|q:name_or_description_cont
+@POST /custom_field_groups|Create a Group|B name,description,sort_order
+
+# List of Values ~ Setup & lookups
+> A List Name holds List Values used by custom fields and system lists (activity types, statusesâ€¦). Remove values on update with _destroy.
+F id,name,has_colour,list_values,system,created_at,updated_at
+@GET /list_names/{id}|Retrieve a List Name
+@PUT /list_names/{id}|Update a List Name|B name,has_colour,list_values
+@DELETE /list_names/{id}|Delete a List Name
+@GET /list_names|List List Names
+@POST /list_names|Create a List Name|B name,has_colour,list_values
+@EX GET /list_names|Get the IDs for a specific list name
+
+# Documents ~ Setup & lookups
+> Read-only. Document layouts used for printed output (quotes, invoices, delivery notes). Use their IDs as document_id in prepare_document calls.
+F id,name,description,module_type,system,active,layout,header_layout,footer_layout,stylesheet,page_size,orientation,states,statuses,types,filename,use_for_approval,require_signature,use_for_signing,days_to_sign,created_at,updated_at
+@GET /documents/{id}|Retrieve a Document Layout
+@GET /documents|List Document Layouts|q:name_cont
+
+# Cost Groups ~ Setup & lookups
+> Groups Opportunity Costs (e.g. crew, transport).
+F id,name,description,active
+@GET /cost_groups/{id}|Retrieve a Cost Group
+@PUT /cost_groups/{id}|Update a Cost Group|B name,description,active
+@DELETE /cost_groups/{id}|Delete a Cost Group
+@GET /cost_groups|List Cost Groups|q:name_or_description_cont
+@POST /cost_groups|Create a Cost Group|B name,description,active
+
+# Countries ~ Setup & lookups
+> Read-only country list, including currency and tax flags.
+F id,name,code,has_state_tax,eu_member,currency_code
+@GET /countries/{id}|Retrieve a Country
+@GET /countries|List Countries|q:name_or_code_cont
+
+# Actions ~ Setup & lookups
+> Read-only audit log of actions taken by users or system processes.
+F id,subject_id,subject_type,source_id,source_type,member_id,name,description,member,created_at,updated_at
+@GET /actions/{id}|Retrieve an Action
+@GET /actions|List Actions|q:name_or_description_cont
+
+# Tag Cloud ~ Setup & lookups
+> Tags used on records matching your search, with counts.
+F id,name,count
+@GET /activities/tag_cloud|Activity tags|q:subject_or_description_or_location_or_tags_name_cont
+@GET /invoices/tag_cloud|Invoice tags|q:subject_or_number_or_description_or_member_name_or_tags_name_cont
+@GET /members/tag_cloud|Member tags|q:name_or_primary_address_street_or_work_phone_number_or_work_email_address_or_identity_email_or_tags_name_cont
+@GET /opportunities/tag_cloud|Opportunity tags|q:subject_or_description_or_number_or_member_name_or_tags_name_cont
+@GET /projects/tag_cloud|Project tags|q:name_or_member_name_or_tags_name_cont
+@GET /products/tag_cloud|Product tags|q:name_or_product_group_name_or_product_tags_name_cont
+@GET /services/tag_cloud|Service tags|q:name_or_tags_name_cont
+
+# Webhooks ~ Automation
+> Subscribe to an event; Current RMS calls your target_url when it happens.
+F id,name,event,target_url,active
+@GET /webhooks/{id}|Retrieve a Webhook
+@PUT /webhooks/{id}|Update a Webhook|B name,event,target_url,active
+@DELETE /webhooks/{id}|Delete a Webhook
+@GET /webhooks|List Webhooks
+@POST /webhooks|Create a Webhook|B name,event,target_url,active
+
+# Webhook Logs ~ Automation
+> The response your server returned when a webhook was posted. Useful for debugging.
+F id,webhook_id,response_code,response
+@GET /webhook_logs/{id}|Retrieve a Webhook Log
+@GET /webhook_logs|List Webhook Logs
+
