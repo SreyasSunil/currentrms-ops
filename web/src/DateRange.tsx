@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
 export interface Range { from: string; to: string }
 
@@ -26,16 +27,14 @@ const format = (s: string) => {
   if (!d) return "—";
   return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
 };
-
-function matchPreset(from: string, to: string): string {
+const presetFor = (from: string, to: string): string => {
   if (!from && !to) return "all";
   for (const p of PRESETS) {
     if (p.days && p.days > 0 && from === daysAgo(p.days) && to === key(new Date())) return p.key;
   }
   return "custom";
-}
+};
 
-/** One month grid for the range calendar. */
 function MonthGrid({
   month, from, to, onPick,
 }: {
@@ -72,8 +71,7 @@ function MonthGrid({
           return (
             <button key={day} type="button"
               className={`cal-day ${inRange ? "in-range" : ""} ${isEdge ? "edge" : ""} ${today ? "today" : ""}`}
-              aria-label={format(day)}
-              aria-pressed={isEdge}
+              aria-label={format(day)} aria-pressed={isEdge}
               onClick={() => onPick(day)}>
               {Number(day.slice(8))}
             </button>
@@ -85,9 +83,13 @@ function MonthGrid({
 }
 
 /**
- * One date-range control used across the app: preset pills + a dual-month
- * calendar picker. Click a start day, then an end day. Presets still work for
- * quick common ranges. Values remain YYYY-MM-DD calendar days.
+ * Date range control used everywhere.
+ *
+ * All edits are staged locally: clicking presets or calendar days never
+ * triggers a data load. The user presses **Apply** to commit the range.
+ * The calendar is portalled to <body> so it is never clipped by a drawer or
+ * covered by table headers, and it flips above the trigger near the viewport
+ * bottom.
  */
 export default function DateRange({
   value, onChange, fromLabel = "From", toLabel = "To", compact = false,
@@ -95,59 +97,89 @@ export default function DateRange({
   value: Range;
   onChange: (range: Range) => void;
   fromLabel?: string;
-  /** Kept for API compatibility; the picker labels both ends together. */
   toLabel?: string;
   compact?: boolean;
 }) {
-  const [preset, setPreset] = useState(() => matchPreset(value.from, value.to));
+  const [draft, setDraft] = useState<Range>(value);
   const [open, setOpen] = useState(false);
+  const [position, setPosition] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const [anchor, setAnchor] = useState<Date>(() => {
     const base = parseKey(value.from) ?? new Date();
     return new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), 1));
   });
   const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { setPreset(matchPreset(value.from, value.to)); }, [value.from, value.to]);
+  useEffect(() => { setDraft(value); }, [value.from, value.to]);
 
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
-    document.addEventListener("mousedown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("mousedown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
+  const dirty = draft.from !== value.from || draft.to !== value.to;
+  const selectedPreset = presetFor(draft.from, draft.to);
 
   const months = useMemo(() => [
     anchor,
     new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 1)),
   ], [anchor]);
 
-  function pick(keyValue: string) {
-    setPreset("custom");
-    if (!value.from || (value.from && value.to)) {
-      onChange({ from: keyValue, to: "" });
+  function place() {
+    const trigger = triggerRef.current;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const width = Math.min(520, window.innerWidth - 24);
+    const height = popoverRef.current?.offsetHeight ?? 360;
+    const left = Math.max(12, Math.min(rect.left, window.innerWidth - width - 12));
+    const below = rect.bottom + 6;
+    const top = below + height > window.innerHeight - 12
+      ? Math.max(12, rect.top - height - 6)
+      : below;
+    setPosition({ left, top });
+  }
+
+  useEffect(() => {
+    if (!open) return;
+    place();
+    const onOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (rootRef.current?.contains(target) || popoverRef.current?.contains(target)) return;
+      // discard staged changes when dismissed without Apply
+      setDraft(value); setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { setDraft(value); setOpen(false); }
+    };
+    const onScroll = () => setOpen(false);
+    document.addEventListener("mousedown", onOutside);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onScroll);
+    window.addEventListener("scroll", onScroll, true);
+    return () => {
+      document.removeEventListener("mousedown", onOutside);
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("scroll", onScroll, true);
+    };
+  }, [open, value.from, value.to]);
+
+  function pick(day: string) {
+    if (!draft.from || (draft.from && draft.to)) {
+      setDraft({ from: day, to: "" });
       return;
     }
-    const from = value.from <= keyValue ? value.from : keyValue;
-    const to = value.from <= keyValue ? keyValue : value.from;
-    onChange({ from, to });
-    setOpen(false);
+    const from = draft.from <= day ? draft.from : day;
+    const to = draft.from <= day ? day : draft.from;
+    setDraft({ from, to });
   }
   function choosePreset(presetKey: string) {
-    setPreset(presetKey);
     const days = PRESETS.find((p) => p.key === presetKey)?.days;
-    if (days === null) onChange({ from: "", to: "" });
-    else if (days && days > 0) onChange({ from: daysAgo(days), to: key(new Date()) });
+    if (days === null) { setDraft({ from: "", to: "" }); return; }
+    if (days && days > 0) { setDraft({ from: daysAgo(days), to: key(new Date()) }); return; }
+  }
+  function apply() {
+    onChange(draft);
     setOpen(false);
   }
   function clear() {
-    setPreset("all");
+    setDraft({ from: "", to: "" });
     onChange({ from: "", to: "" });
     setOpen(false);
   }
@@ -161,8 +193,8 @@ export default function DateRange({
       <div className="date-presets" role="group" aria-label="Date range presets">
         {PRESETS.map((p) => (
           <button key={p.key} type="button"
-            className={`preset ${preset === p.key ? "active" : ""}`}
-            aria-pressed={preset === p.key}
+            className={`preset ${selectedPreset === p.key ? "active" : ""}`}
+            aria-pressed={selectedPreset === p.key}
             onClick={() => choosePreset(p.key)}>
             {p.label}
           </button>
@@ -170,33 +202,43 @@ export default function DateRange({
       </div>
       <div className="range-picker">
         <span className="range-label">{fromLabel === "From" ? "Date range" : fromLabel}</span>
-        <button type="button" className="range-trigger" aria-expanded={open}
-          aria-label={`${fromLabel} / ${toLabel}: ${label}`} onClick={() => setOpen((v) => !v)}>
-          <span aria-hidden="true">▦</span>
-          <span className="range-value">{label}</span>
-          <span className="chev">{open ? "▴" : "▾"}</span>
-        </button>
-        {open && (
-          <div className="range-popover" role="dialog" aria-label="Choose date range">
-            <div className="cal-nav">
-              <button type="button" className="btn tiny" aria-label="Previous month"
-                onClick={() => setAnchor(new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() - 1, 1)))}>‹</button>
-              <span className="cal-hint">
-                {value.from && !value.to ? "Choose an end date" : "Choose a start date"}
-              </span>
-              <button type="button" className="btn tiny" aria-label="Next month"
-                onClick={() => setAnchor(new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 1)))}>›</button>
-            </div>
-            <div className="cal-months">
-              {months.map((m, i) => <MonthGrid key={i} month={m} from={value.from} to={value.to} onPick={pick} />)}
-            </div>
-            <div className="cal-footer">
-              <span className="muted">{format(value.from)} → {format(value.to)}</span>
-              <button type="button" className="btn small" onClick={clear}>Clear</button>
-            </div>
-          </div>
-        )}
+        <div className="range-controls">
+          <button type="button" className="range-trigger" ref={triggerRef}
+            aria-expanded={open} aria-label={`${fromLabel} / ${toLabel}: ${label}`}
+            onClick={() => setOpen((v) => !v)}>
+            <span aria-hidden="true">▦</span>
+            <span className="range-value">{label}</span>
+            <span className="chev">{open ? "▴" : "▾"}</span>
+          </button>
+          <button type="button" className="btn small apply-range" disabled={!dirty}
+            onClick={apply}>Apply</button>
+        </div>
       </div>
+      {open && createPortal(
+        <div className="range-popover" role="dialog" aria-label="Choose date range"
+          ref={popoverRef} style={{ left: position.left, top: position.top }}>
+          <div className="cal-nav">
+            <button type="button" className="btn tiny" aria-label="Previous month"
+              onClick={() => setAnchor(new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() - 1, 1)))}>‹</button>
+            <span className="cal-hint">
+              {draft.from && !draft.to ? `End after ${format(draft.from)}` : "Click a start date"}
+            </span>
+            <button type="button" className="btn tiny" aria-label="Next month"
+              onClick={() => setAnchor(new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 1)))}>›</button>
+          </div>
+          <div className="cal-months">
+            {months.map((m, i) => <MonthGrid key={i} month={m} from={draft.from} to={draft.to} onPick={pick} />)}
+          </div>
+          <div className="cal-footer">
+            <span className="muted">{format(draft.from)} → {format(draft.to)}</span>
+            <span className="cal-footer-actions">
+              <button type="button" className="btn small" onClick={clear}>Clear</button>
+              <button type="button" className="btn primary small" onClick={apply}>Apply range</button>
+            </span>
+          </div>
+        </div>,
+        document.body,
+      )}
     </div>
   );
 }

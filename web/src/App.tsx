@@ -291,7 +291,6 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [state, setState] = useState("");
-  const [status, setStatus] = useState("");
   const [country, setCountry] = useState("");
   const [owner, setOwner] = useState("");
   const [from, setFrom] = useState("");
@@ -307,7 +306,6 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
   if (search) qs.set("q", search);
   const chosenState = fixedState ?? (state ? Number(state) : null);
   if (chosenState != null) qs.set("state", String(chosenState));
-  if (status) qs.set("status", status);
   if (country) qs.set("country", country);
   if (owner) qs.set("owner", owner);
   if (from) qs.set("from", from);
@@ -315,11 +313,11 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
 
   const { data, error, loading, reload } = useLoad(
     () => api<Page<Opportunity>>(`${endpoint}?${qs}`),
-    [endpoint, page, pageSize, search, chosenState, status, country, owner, from, to, sort.key, sort.dir],
+    [endpoint, page, pageSize, search, chosenState, country, owner, from, to, sort.key, sort.dir],
   );
 
   function clear() {
-    setQ(""); setSearch(""); setState(""); setStatus(""); setCountry(""); setOwner(""); setFrom(""); setTo(""); setPage(1);
+    setQ(""); setSearch(""); setState(""); setCountry(""); setOwner(""); setFrom(""); setTo(""); setPage(1);
   }
 
   return (
@@ -339,10 +337,6 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
               {(options?.states ?? []).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
             </select></label>
           )}
-          <label>Status<select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
-            <option value="">All statuses</option>
-            {(options?.statuses ?? []).map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-          </select></label>
           <label>Delivery country<select value={country} onChange={(e) => { setCountry(e.target.value); setPage(1); }}>
             <option value="">All countries</option>
             {(options?.countries ?? []).map((c) => <option key={c.code ?? c.name} value={c.code ?? ""}>{c.name} ({c.count})</option>)}
@@ -373,7 +367,7 @@ function OpportunitiesPage({ user }: { user?: AuthUser }) {
 }
 function WorkOrdersPage({ user }: { user?: AuthUser }) {
   return <OpportunityTable endpoint="/work-orders" title="Work Orders"
-    sub="Only Order-state jobs — filter by status, country, owner or date." user={user} fixedState={3} />;
+    sub="Only Order-state jobs — filter by country, owner or date." user={user} fixedState={3} />;
 }
 
 function UpcomingPage({ user }: { user?: AuthUser }) {

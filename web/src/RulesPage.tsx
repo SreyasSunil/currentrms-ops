@@ -61,12 +61,6 @@ interface DetailPage {
 const STATES = [
   { value: 2, label: "Quotation" }, { value: 3, label: "Order / Work Order" },
 ];
-const STATUSES = [
-  { value: 0, label: "Open" }, { value: 1, label: "Provisional" },
-  { value: 5, label: "Reserved" }, { value: 20, label: "Active" },
-  { value: 40, label: "Completed" }, { value: 50, label: "Cancelled" },
-  { value: 60, label: "Lost" }, { value: 70, label: "Dead" }, { value: 80, label: "Postponed" },
-];
 const SCOPES = [
   { value: "all", label: "Any time" }, { value: "today", label: "Today" },
   { value: "tomorrow", label: "Tomorrow" }, { value: "next_7_days", label: "Next 7 days" },
@@ -328,16 +322,15 @@ function useLoader<T>(loader: () => Promise<T>, deps: unknown[]) {
 // ---------------------------------------------------------------------------
 // Friendly builder
 // ---------------------------------------------------------------------------
-type Kind = "product_group" | "state" | "status" | "starts" | "duration";
+type Kind = "product_group" | "state" | "starts" | "duration";
 const KIND_LABELS: Record<Kind, string> = {
   product_group: "use equipment from a product group",
   state: "are at a particular stage",
-  status: "have a particular status",
   starts: "start within a date range",
   duration: "run longer than a number of days",
 };
 
-interface Condition { kind: Kind; group?: string; state?: number; status?: number; scope?: string; from?: string; to?: string; days?: number }
+interface Condition { kind: Kind; group?: string; state?: number; scope?: string; from?: string; to?: string; days?: number }
 
 function conditionToJson(c: Condition) {
   switch (c.kind) {
@@ -345,8 +338,6 @@ function conditionToJson(c: Condition) {
       return { type: "product_group", op: "name_contains", value: c.group ?? "" };
     case "state":
       return { type: "field", field: "state", op: "eq", value: c.state ?? 3 };
-    case "status":
-      return { type: "field", field: "status", op: "eq", value: c.status ?? 0 };
     case "starts":
       return c.scope === "custom"
         ? { type: "date", field: "starts_at", op: "between", value: c.from, valueTo: c.to }
@@ -426,11 +417,6 @@ function FriendlyBuilder({ groups, onCreated }: { groups: ProductGroup[]; onCrea
             {c.kind === "state" && (
               <select value={c.state ?? 3} onChange={(e) => update(i, { state: Number(e.target.value) })}>
                 {STATES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-              </select>
-            )}
-            {c.kind === "status" && (
-              <select value={c.status ?? 0} onChange={(e) => update(i, { status: Number(e.target.value) })}>
-                {STATUSES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
               </select>
             )}
             {c.kind === "starts" && (

@@ -255,10 +255,10 @@ Shows connection status, subdomain, timezone, the data window, the last
 successful sync, your role and local record counts. The super admin can run a
 manual sync here.
 
-By default only opportunities starting within the last **2 months** (plus
-future jobs) in **Quotation or Order** state are synced. Enquiries and Drafts
-are excluded at the API — they are not committed work and would inflate counts
-and value figures. Older history is removed locally to keep the app fast.
+The sync window is currently the last **12 months** (`LOOKBACK_MONTHS=12`,
+configurable in `.env`) plus future jobs, in **Quotation or Order** state.
+Enquiries and Drafts are excluded at the API — they are not committed work and
+would inflate counts and value figures. Older history is removed locally.
 
 ---
 
@@ -305,7 +305,12 @@ user and point them at `/local-login`.
 
 ---
 
-## 13. Date format & timezone
+## 13. Date ranges
+
+Date-range controls use a two-month calendar picker with quick presets. Click a
+start day then an end day (or choose a preset), then press **Apply** — nothing
+reloads while you are picking. The calendar is drawn above the page so it is
+never clipped by a panel or covered by a table header.
 
 Dates are stored in UTC but displayed as **DD/MM/YYYY HH:MM** in the document
 timezone (`CURRENT_RMS_TIME_ZONE`, falling back to the computer's timezone).

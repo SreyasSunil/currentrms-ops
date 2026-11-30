@@ -1,19 +1,23 @@
 /* Dual-month date range picker */
-.range-picker { position: relative; display: flex; flex-direction: column; gap: 5px; min-width: 210px; }
+.range-picker { position: relative; display: flex; flex-direction: column; gap: 5px; min-width: 240px; }
 .range-label { font-size: 11px; color: var(--muted); }
+.range-controls { display: flex; align-items: center; gap: 6px; }
 .range-trigger {
-  display: flex; align-items: center; gap: 8px; width: 100%;
+  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0;
   padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px;
   background: #fff; color: var(--text); font-size: 12px; cursor: pointer;
 }
 .range-trigger:hover { border-color: var(--blue); }
 .range-trigger .chev { margin-left: auto; color: var(--muted); }
-.range-value { font-variant-numeric: tabular-nums; }
+.range-value { font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.apply-range { flex: 0 0 auto; }
 [data-theme="dark"] .range-trigger { background: #0f1727; }
+
+/* Portalled to <body>: fixed, above all tables/drawers, never clipped. */
 .range-popover {
-  position: absolute; top: 100%; left: 0; z-index: 30; width: max-content; max-width: 94vw;
+  position: fixed; z-index: 1000; width: min(520px, calc(100vw - 24px));
   padding: 12px; border: 1px solid var(--line); border-radius: 10px;
-  background: var(--card); box-shadow: 0 16px 40px rgba(15,23,42,.2);
+  background: var(--card); box-shadow: 0 20px 55px rgba(15,23,42,.28);
   animation: fadeIn .16s ease both;
 }
 .cal-nav { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
@@ -35,9 +39,10 @@
 [data-theme="dark"] .cal-day:hover { background: #1e3a5f; }
 [data-theme="dark"] .cal-day.in-range { background: #172b4d; }
 .cal-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 11px; }
-.date-range.compact .range-picker { min-width: 190px; }
+.cal-footer-actions { display: flex; gap: 6px; }
+.date-range.compact .range-picker { min-width: 260px; }
 @media (max-width: 700px) {
   .cal-months { flex-direction: column; gap: 12px; }
-  .cal-month { width: min(272px, 82vw); }
-  .range-popover { left: 0; }
+  .cal-month { width: min(272px, calc(100vw - 48px)); }
+  .range-picker { min-width: 0; width: 100%; }
 }

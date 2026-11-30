@@ -15,6 +15,7 @@
     "security": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/security-test.ts",
     "verify:transport": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/verify-transport.ts",
     "uitest": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/ui-test.ts",
+    "admin:reset-password": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/reset-admin-password.ts",
     "sync": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/sync-once.ts"
   },
   "dependencies": {
