@@ -12,6 +12,7 @@ import "./table-ui.css";
 import "./controls.css";
 import "./widgets.css";
 import "./skeleton-ui.css";
+import "./selection.css";
 
 const clerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
 // Dates are now raw (no timezone conversion); drop the old preference.

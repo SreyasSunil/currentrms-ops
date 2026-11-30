@@ -104,6 +104,15 @@ async function main() {
   const all = await call("/api/opportunities?q=Q063300", { token });
   check("date filtering returns a subset", (borderline.body as {pagination:{total:number}}).pagination.total <= (all.body as {pagination:{total:number}}).pagination.total);
 
+  console.log("\nB3. Global sorting across all rows");
+  const asc = await call("/api/opportunities?sort=subject&order=asc&page=1&pageSize=25", { token });
+  const desc = await call("/api/opportunities?sort=subject&order=desc&page=1&pageSize=25", { token });
+  const ascFirst = (asc.body as { items: Array<{ id: number }> }).items[0]?.id;
+  const descFirst = (desc.body as { items: Array<{ id: number }> }).items[0]?.id;
+  check("sort direction changes the first record across the full dataset", ascFirst !== descFirst);
+  const fullAsc = await call("/api/opportunities?sort=subject&order=asc&page=1&pageSize=100000", { token });
+  check("paged sort matches full-dataset sort", (fullAsc.body as { items: Array<{ id: number }> }).items[0]?.id === ascFirst);
+
   console.log("\nC. Interaction data integrity");
   const sorted = await call("/api/products?pageSize=5&group=9&stockMethod=2&usage=used", { token });
   check("combined product filters respond", sorted.status === 200);

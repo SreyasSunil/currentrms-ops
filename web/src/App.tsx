@@ -27,6 +27,32 @@ const BASE_NAV = [
 ] as const;
 type PageName = (typeof BASE_NAV)[number] | "Admin";
 
+
+type SortDir = "asc" | "desc" | null;
+interface SortState { key: string | null; dir: SortDir }
+const SORT_FIELDS = new Set([
+  "id", "number", "subject", "state", "status", "starts_at", "ends_at",
+  "charge_total", "member_name", "project_name", "crm_updated_at", "duration_minutes",
+]);
+const COLUMN_SORT: Record<string, string> = {
+  state_name: "state", status_name: "status", setup_starts_at: "starts_at",
+  delivery_country: "starts_at", venue: "starts_at", owner_name: "owned_by",
+  reference: "number", chargeable_days: "chargeable_days", currency: "number",
+  group_name: "name", times_used: "starts_at", recent_jobs: "starts_at",
+  last_used_at: "starts_at", barcode: "barcode", description: "description",
+  stock_method_name: "stock_method", stock_type_name: "allowed_stock_type",
+  active: "active", ends_at: "ends_at", starts_at: "starts_at",
+};
+function apiSort(key: string | null): string {
+  if (!key) return "starts_at";
+  const mapped = COLUMN_SORT[key] ?? key;
+  return SORT_FIELDS.has(mapped) ? mapped : "starts_at";
+}
+function appendSort(qs: URLSearchParams, sort: SortState) {
+  qs.set("sort", apiSort(sort.key));
+  qs.set("order", sort.dir ?? "asc");
+}
+
 const COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777"];
 
 // ---------------------------------------------------------------------------
@@ -103,13 +129,15 @@ function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
 // ---------------------------------------------------------------------------
 function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUser }) {
   const [pageSize, setPageSize] = usePreference<number>("dashboard.pageSize", 25);
+  const [sort, setSort] = useState<SortState>({ key: "starts_at", dir: "asc" });
   const [scope, setScope] = useState("this_year");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const qs = new URLSearchParams({ scope, pageSize: String(apiPageSize(pageSize)) });
+  appendSort(qs, sort);
   if (scope === "custom" && from && to) { qs.set("from", from); qs.set("to", to); }
   const { data, error, loading, reload } = useLoad(
-    () => api<DashboardData>(`/dashboard?${qs}`), [scope, from, to],
+    () => api<DashboardData>(`/dashboard?${qs}`), [scope, from, to, sort.key, sort.dir],
   );
   if (loading) return (
     <div className="stack fade-in">
@@ -224,7 +252,9 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
       <Card title="Coming up next" actions={<button className="btn small" onClick={() => go("Upcoming Jobs")}>All upcoming</button>}>
         <DataTable tableId="dashboard-upcoming" columns={upcomingColumns}
           rows={data.upcoming} showPicker={false} empty="Nothing scheduled soon."
-          pageSize={pageSize} onPageSize={setPageSize} />
+          pageSize={pageSize} onPageSize={setPageSize}
+          sortKey={sort.key} sortDir={sort.dir}
+          onSort={(key, dir) => setSort({ key, dir })} />
       </Card>
     </div>
   );
@@ -256,6 +286,7 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
   endpoint: string; title: string; sub?: string; user?: AuthUser; fixedState?: number;
 }) {
   const [pageSize, setPageSize] = usePreference<number>(`pagesize.${endpoint}`, 25);
+  const [sort, setSort] = useState<SortState>({ key: "starts_at", dir: "asc" });
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
@@ -271,7 +302,8 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
   const debouncedSearch = useDebounced(q, 250);
   useEffect(() => { setSearch(debouncedSearch); setPage(1); }, [debouncedSearch]);
 
-  const qs = new URLSearchParams({ page: String(page), pageSize: "25" });
+  const qs = new URLSearchParams({ page: String(page), pageSize: String(apiPageSize(pageSize)) });
+  appendSort(qs, sort);
   if (search) qs.set("q", search);
   const chosenState = fixedState ?? (state ? Number(state) : null);
   if (chosenState != null) qs.set("state", String(chosenState));
@@ -283,7 +315,7 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
 
   const { data, error, loading, reload } = useLoad(
     () => api<Page<Opportunity>>(`${endpoint}?${qs}`),
-    [endpoint, page, pageSize, search, chosenState, status, country, owner, from, to],
+    [endpoint, page, pageSize, search, chosenState, status, country, owner, from, to, sort.key, sort.dir],
   );
 
   function clear() {
@@ -327,7 +359,9 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
       {error ? <ErrorBox message={error} /> : (
         <DataTable tableId={endpoint.replace(/[^a-z]/gi, "")} columns={opportunityColumns(user)}
           rows={data?.items ?? []} pagination={data?.pagination} onPage={setPage} loading={loading}
-          empty="No opportunities match your filters." pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
+          empty="No opportunities match your filters." pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }}
+          sortKey={sort.key} sortDir={sort.dir}
+          onSort={(key, dir) => { setSort({ key, dir }); setPage(1); }} />
       )}
     </Card>
   );
@@ -344,14 +378,16 @@ function WorkOrdersPage({ user }: { user?: AuthUser }) {
 
 function UpcomingPage({ user }: { user?: AuthUser }) {
   const [pageSize, setPageSize] = usePreference<number>("pagesize.upcoming", 25);
+  const [sort, setSort] = useState<SortState>({ key: "starts_at", dir: "asc" });
   const [scope, setScope] = useState("next_30_days");
   const [page, setPage] = useState(1);
   const [includeQuotations, setIncludeQuotations] = useState(false);
   const qs = new URLSearchParams({ scope, page: String(page), pageSize: String(apiPageSize(pageSize)) });
+  appendSort(qs, sort);
   if (includeQuotations) qs.set("includeQuotations", "true");
   const { data, error, loading } = useLoad(
     () => api<Page<Opportunity> & { range: { from: string | null; to: string | null } }>(`/upcoming?${qs}`),
-    [scope, page, pageSize, includeQuotations],
+    [scope, page, pageSize, includeQuotations, sort.key, sort.dir],
   );
   return (
     <Card title="Upcoming jobs" sub={data ? `Window: ${data.range.from ?? "∞"} → ${data.range.to ?? "∞"}` : undefined}
@@ -368,7 +404,9 @@ function UpcomingPage({ user }: { user?: AuthUser }) {
       {error ? <ErrorBox message={error} /> : (
         <DataTable tableId="upcoming" columns={opportunityColumns(user)} rows={data?.items ?? []}
           pagination={data?.pagination} onPage={setPage} loading={loading} empty="No jobs in this window."
-          pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
+          pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }}
+          sortKey={sort.key} sortDir={sort.dir}
+          onSort={(key, dir) => { setSort({ key, dir }); setPage(1); }} />
       )}
     </Card>
   );
@@ -384,6 +422,7 @@ interface ProductGroupOption { id: number; name: string; product_count: number }
 
 function ProductsPage({ user }: { user?: AuthUser }) {
   const [page, setPage] = useState(1);
+  const [sort, setSort] = useState<SortState>({ key: "starts_at", dir: "asc" });
   const [pageSize, setPageSize] = usePreference<number>("pagesize.products", 25);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
@@ -404,6 +443,7 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   const { data: groups } = useLoad(() => api<ProductGroupOption[]>("/product-groups"), []);
 
   const qs = new URLSearchParams({ page: String(page), pageSize: String(apiPageSize(pageSize)) });
+  appendSort(qs, sort);
   if (search) qs.set("q", search);
   if (group) qs.set("group", group);
   if (stockMethod) qs.set("stockMethod", stockMethod);
@@ -542,7 +582,9 @@ function ProductsPage({ user }: { user?: AuthUser }) {
         <DataTable tableId="products" columns={columns}
           rows={(data?.items ?? []) as ProductRow[]} pagination={data?.pagination} onPage={setPage}
           loading={loading} empty="No products match your filters."
-          pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
+          pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }}
+          sortKey={sort.key} sortDir={sort.dir}
+          onSort={(key, dir) => { setSort({ key, dir }); setPage(1); }} />
       )}
       <Drawer
         open={openProduct != null}

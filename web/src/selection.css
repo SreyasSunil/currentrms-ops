@@ -1,0 +1,5 @@
+.select-cell { width: 34px; text-align: center; }
+.select-cell input { width: 15px; height: 15px; accent-color: var(--blue); cursor: pointer; vertical-align: middle; }
+table tbody tr.selected { background: #eff6ff !important; }
+[data-theme="dark"] table tbody tr.selected { background: #172b4d !important; }
+.table-toolbar-actions { gap: 8px; }

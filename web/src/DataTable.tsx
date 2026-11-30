@@ -17,15 +17,17 @@ export const apiPageSize = (size: number): number => size === 0 ? 100_000 : size
 /**
  * The single table component used everywhere in the app.
  *
- * Per table (identified by `tableId`) it persists column order, visibility
- * and sort. Headers sort; the Columns menu hides/reorders columns. A shared
- * Rows selector offers 25 / 50 / 100 / Full. Server-paginated tables receive
- * `pagination` + `onPage`; otherwise the table pages locally.
+ * Column order/visibility/sort are persisted per `tableId`. Sorting is either
+ * controlled (`onSort` → server sorts the FULL dataset before pagination) or
+ * local (used for already-complete small datasets). Rows are selectable with
+ * a header select-all for the currently visible page.
  */
 export function DataTable<T extends { id?: number }>({
   tableId, columns, rows, pagination, onPage, empty,
   showPicker = true, loading = false, dense = false,
   pageSize = 0, onPageSize,
+  sortKey: controlledSortKey, sortDir: controlledSortDir, onSort,
+  selectable = true, onSelectionChange,
 }: {
   tableId: string;
   columns: ColumnDef<T>[];
@@ -36,9 +38,14 @@ export function DataTable<T extends { id?: number }>({
   showPicker?: boolean;
   loading?: boolean;
   dense?: boolean;
-  /** 0 means "Full" (no client-side slicing). */
   pageSize?: number;
   onPageSize?: (n: number) => void;
+  /** Controlled sort: parent sends sort/order to the API and sorts ALL rows. */
+  sortKey?: string | null;
+  sortDir?: SortDir;
+  onSort?: (key: string | null, dir: SortDir) => void;
+  selectable?: boolean;
+  onSelectionChange?: (ids: number[]) => void;
 }) {
   const storageKey = `currentrms.table.${tableId}`;
   const signature = useMemo(() => columns.map((c) => `${c.key}:${c.optional ? 1 : 0}`).join("|"), [columns]);
@@ -68,16 +75,28 @@ export function DataTable<T extends { id?: number }>({
   });
   const [pickerOpen, setPickerOpen] = useState(false);
   const [localPage, setLocalPage] = useState(1);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
 
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* storage disabled */ }
   }, [state, storageKey]);
 
-  const cycleSort = useCallback((key: string) => setState((s) => {
-    if (s.sortKey !== key) return { ...s, sortKey: key, sortDir: "asc" };
-    if (s.sortDir === "asc") return { ...s, sortDir: "desc" };
-    return { ...s, sortKey: null, sortDir: null };
-  }), []);
+  const activeSortKey = onSort ? (controlledSortKey ?? null) : state.sortKey;
+  const activeSortDir = onSort ? (controlledSortDir ?? null) : state.sortDir;
+
+  const cycleSort = useCallback((key: string) => {
+    if (onSort) {
+      if (activeSortKey !== key) { onSort(key, "asc"); return; }
+      if (activeSortDir === "asc") { onSort(key, "desc"); return; }
+      onSort(null, null);
+      return;
+    }
+    setState((s) => {
+      if (s.sortKey !== key) return { ...s, sortKey: key, sortDir: "asc" };
+      if (s.sortDir === "asc") return { ...s, sortDir: "desc" };
+      return { ...s, sortKey: null, sortDir: null };
+    });
+  }, [onSort, activeSortKey, activeSortDir]);
 
   const move = useCallback((key: string, direction: -1 | 1) => setState((s) => {
     const i = s.order.indexOf(key);
@@ -89,8 +108,9 @@ export function DataTable<T extends { id?: number }>({
   }), []);
 
   const sorted = useMemo(() => {
-    if (!state.sortKey || !state.sortDir) return rows;
-    const val = (row: T) => row[state.sortKey as keyof T];
+    // When the parent controls sorting, the API has already sorted every row.
+    if (onSort || !activeSortKey || !activeSortDir) return rows;
+    const val = (row: T) => row[activeSortKey as keyof T];
     return [...rows].sort((a, b) => {
       const av = val(a), bv = val(b);
       if (av == null && bv == null) return 0;
@@ -98,9 +118,9 @@ export function DataTable<T extends { id?: number }>({
       if (bv == null) return -1;
       const cmp = typeof av === "number" && typeof bv === "number"
         ? av - bv : String(av).localeCompare(String(bv));
-      return state.sortDir === "asc" ? cmp : -cmp;
+      return activeSortDir === "asc" ? cmp : -cmp;
     });
-  }, [rows, state.sortKey, state.sortDir]);
+  }, [rows, onSort, activeSortKey, activeSortDir]);
 
   const shown = state.order
     .map((key) => columns.find((c) => c.key === key))
@@ -108,7 +128,6 @@ export function DataTable<T extends { id?: number }>({
       c!.optional ? state.visible[c!.key] === true : state.visible[c!.key] !== false
     ));
 
-  // Server pagination when provided; otherwise page locally using pageSize.
   const serverPage = pagination?.page ?? localPage;
   const serverPages = pagination?.pages ?? 1;
   const clientPages = pageSize > 0 ? Math.ceil(sorted.length / pageSize) : 1;
@@ -117,6 +136,32 @@ export function DataTable<T extends { id?: number }>({
   const visibleRows = pagination || pageSize === 0
     ? sorted
     : sorted.slice((localPage - 1) * pageSize, localPage * pageSize);
+
+  const rowIds = visibleRows.map((r) => r.id).filter((id): id is number => id != null);
+  const allSelected = rowIds.length > 0 && rowIds.every((id) => selected.has(id));
+  const someSelected = rowIds.some((id) => selected.has(id));
+
+  function toggleAll() {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (allSelected) rowIds.forEach((id) => next.delete(id));
+      else rowIds.forEach((id) => next.add(id));
+      onSelectionChange?.([...next]);
+      return next;
+    });
+  }
+  function toggleOne(id: number) {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id); else next.add(id);
+      onSelectionChange?.([...next]);
+      return next;
+    });
+  }
+  function clearSelection() {
+    setSelected(new Set());
+    onSelectionChange?.([]);
+  }
 
   function goTo(next: number) {
     if (pagination && onPage) onPage(next);
@@ -130,8 +175,14 @@ export function DataTable<T extends { id?: number }>({
   return (
     <>
       <div className="table-toolbar">
-        <span className="muted">{rows.length} shown{pagination ? ` of ${pagination.total}` : ""}</span>
+        <span className="muted">
+          {rows.length} shown{pagination ? ` of ${pagination.total}` : ""}
+          {selected.size > 0 && <> · <strong>{selected.size} selected</strong></>}
+        </span>
         <div className="table-toolbar-actions">
+          {selected.size > 0 && (
+            <button className="btn small" onClick={clearSelection}>Clear selection</button>
+          )}
           <label className="inline-select">Rows
             <select value={pageSize} onChange={(e) => changeSize(Number(e.target.value))}
               aria-label="Rows per page">
@@ -176,20 +227,28 @@ export function DataTable<T extends { id?: number }>({
         </div>
       </div>
       {loading ? (
-        <SkeletonTable rows={Math.min(8, pageSize || 6)} columns={shown.length || 5} />
+        <SkeletonTable rows={Math.min(8, pageSize || 6)} columns={shown.length + (selectable ? 1 : 0)} />
       ) : sorted.length === 0 ? (
         <div className="empty"><div className="empty-icon">◌</div><p>{empty ?? "No records to display."}</p></div>
       ) : (
         <div className="table-wrap">
           <table className={dense ? "dense" : undefined}>
             <thead><tr>
+              {selectable && (
+                <th scope="col" className="select-cell">
+                  <input type="checkbox" aria-label="Select all rows on this page"
+                    checked={allSelected} ref={(el) => { if (el) el.indeterminate = someSelected && !allSelected; }}
+                    onChange={toggleAll} disabled={rowIds.length === 0} />
+                </th>
+              )}
               {shown.map((c) => (
                 <th key={c.key} scope="col">
                   <button className="sort-head" type="button" onClick={() => cycleSort(c.key)}
                     aria-label={`Sort by ${c.label}`}>
                     {c.label}
                     <span className="sort-icon">
-                      {state.sortKey === c.key ? (state.sortDir === "asc" ? "▲" : "▼") : "↕"}
+                      {activeSortKey === c.key && activeSortDir
+                        ? (activeSortDir === "asc" ? "▲" : "▼") : "↕"}
                     </span>
                   </button>
                 </th>
@@ -197,7 +256,14 @@ export function DataTable<T extends { id?: number }>({
             </tr></thead>
             <tbody>
               {visibleRows.map((row, i) => (
-                <tr key={row.id ?? i}>
+                <tr key={row.id ?? i} className={row.id != null && selected.has(row.id) ? "selected" : undefined}>
+                  {selectable && (
+                    <td className="select-cell">
+                      <input type="checkbox" aria-label={`Select row ${row.id ?? i}`}
+                        checked={row.id != null && selected.has(row.id)}
+                        onChange={() => row.id != null && toggleOne(row.id)} />
+                    </td>
+                  )}
                   {shown.map((c) => (
                     <td key={c.key}>
                       {c.render ? c.render(row) : (row[c.key as keyof T] == null || row[c.key as keyof T] === ""

@@ -40,6 +40,9 @@ const tz = () => resolveTimeZone(config.crm.timeZone);
 const SORT_COLUMNS = new Set([
   "id", "number", "subject", "state", "status", "starts_at", "ends_at",
   "charge_total", "member_name", "project_name", "crm_updated_at", "duration_minutes",
+  // product catalogue columns
+  "name", "barcode", "description", "active", "stock_method", "allowed_stock_type",
+  "product_group_id", "replacement_charge", "weight", "tag_list", "times_used", "recent_jobs",
 ]);
 
 interface ListQuery {
@@ -58,7 +61,7 @@ function listParams(req: Request) {
   const q = (req.query ?? {}) as ListQuery;
   return {
     page: intParam(q.page, 1, 1, 100_000),
-    pageSize: intParam(q.pageSize, 25, 1, 200),
+    pageSize: intParam(q.pageSize, 25, 1, 100_000),
     sort: typeof q.sort === "string" && SORT_COLUMNS.has(q.sort) ? q.sort : "starts_at",
     order: q.order === "desc" ? "DESC" : "ASC",
     search: typeof q.q === "string" ? q.q.trim().toLowerCase() : "",
