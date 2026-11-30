@@ -1,10 +1,15 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import {
   BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
 import { api, post, del, getToken, setToken, type AuthUser } from "./api";
-import Login from "./Login";
-import AdminPage from "./AdminPage";
+const RulesPage = lazy(() => import("./RulesPage"));
+const AdminPage = lazy(() => import("./AdminPage"));
+const Login = lazy(() => import("./Login"));
+import Icon from "./Icon";
+import Drawer from "./Drawer";
+import Lightbox from "./Lightbox";
+import { useDebounced, announce } from "./hooks";
 import { DataTable } from "./DataTable";
 import type { Opportunity, Page, Notification, Meta, ColumnDef } from "./types";
 import { date, money, ago, isMoneyVisible, setMoneyVisible } from "./types";
@@ -243,6 +248,9 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
   const [filtersOpen, setFiltersOpen] = useState(false);
   const { data: options } = useLoad(() => api<FilterOptions>("/filters"), []);
 
+  const debouncedSearch = useDebounced(q, 250);
+  useEffect(() => { setSearch(debouncedSearch); setPage(1); }, [debouncedSearch]);
+
   const qs = new URLSearchParams({ page: String(page), pageSize: "25" });
   if (search) qs.set("q", search);
   const chosenState = fixedState ?? (state ? Number(state) : null);
@@ -366,6 +374,8 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   const [openProduct, setOpenProduct] = useState<number | null>(null);
   const [productJobs, setProductJobs] = useState<ProductJob[] | null>(null);
   const [jobsLoading, setJobsLoading] = useState(false);
+  const [jobsFrom, setJobsFrom] = useState("");
+  const [jobsTo, setJobsTo] = useState("");
   const [lightbox, setLightbox] = useState<{ id: number; name: string } | null>(null);
   const { data: groups } = useLoad(() => api<ProductGroupOption[]>("/product-groups"), []);
 
@@ -387,11 +397,21 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   async function toggleJobs(id: number | undefined) {
     if (!id) return;
     if (openProduct === id) { setOpenProduct(null); setProductJobs(null); return; }
-    setOpenProduct(id); setProductJobs(null); setJobsLoading(true);
+    setOpenProduct(id); setProductJobs(null); setJobsFrom(""); setJobsTo(""); setJobsLoading(true);
     try { setProductJobs(await api<ProductJob[]>(`/products/${id}/jobs`)); }
     catch { setProductJobs([]); }
     finally { setJobsLoading(false); }
   }
+  async function loadJobs(id: number, from = jobsFrom, to = jobsTo) {
+    setJobsLoading(true);
+    const qs = new URLSearchParams();
+    if (from) qs.set("from", from);
+    if (to) qs.set("to", to);
+    try { setProductJobs(await api<ProductJob[]>(`/products/${id}/jobs?${qs}`)); }
+    catch { setProductJobs([]); }
+    finally { setJobsLoading(false); }
+  }
+
   function clear() {
     setQ(""); setSearch(""); setGroup(""); setStockMethod(""); setStockType("");
     setUsage(""); setIncludeInactive(false); setField(""); setFieldValue(""); setPage(1);
@@ -482,6 +502,17 @@ function ProductsPage({ user }: { user?: AuthUser }) {
         subtitle="Where this item is planned — combine with the product-group view in Monitoring Rules."
         wide
       >
+        <div className="drawer-filter-bar">
+          <label>Usage from<input type="date" value={jobsFrom}
+            onChange={(e) => { const v = e.target.value; setJobsFrom(v); if (openProduct) void loadJobs(openProduct, v, jobsTo); }} /></label>
+          <label>Usage to<input type="date" value={jobsTo}
+            onChange={(e) => { const v = e.target.value; setJobsTo(v); if (openProduct) void loadJobs(openProduct, jobsFrom, v); }} /></label>
+          <button className="btn small" disabled={!jobsFrom && !jobsTo}
+            onClick={() => { setJobsFrom(""); setJobsTo(""); if (openProduct) void loadJobs(openProduct, "", ""); }}>
+            Clear range
+          </button>
+          <span className="muted">{productJobs?.length ?? 0} jobs</span>
+        </div>
         {jobsLoading ? <SkeletonList rows={3} /> : (
           <>
             <div className="table-wrap"><table><thead><tr>
@@ -733,9 +764,10 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
 
   return (
     <div className="app">
+      <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
         <div className="brand"><div className="brand-mark">CR</div><div><strong>Current RMS</strong><small>Monitoring &amp; Operations</small></div></div>
-        <nav>
+        <nav aria-label="Main navigation">
           {nav.map((item) => (
             <button key={item} className={`nav-item ${page === item ? "active" : ""}`}
               onClick={() => setPage(item as PageName)}>
@@ -744,7 +776,7 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
           ))}
         </nav>
         <div className="sidebar-foot">
-          <span className={`dot ${user.status === "approved" ? "green" : "grey"}`} />
+          <span className={`dot ${user.status === "approved" ? "green" : "grey"}`} aria-hidden="true" />
           <span>{user.name || user.email}</span>
           <small>{user.role.replace("_", " ")} · read-only</small>
           <button className="btn small" onClick={async () => {
@@ -753,17 +785,19 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
           }}>Sign out</button>
         </div>
       </aside>
-      <main className="main">
+      <main className="main" id="main-content">
         <header className="topbar">
           <div><h1>{page}</h1><p>Live view of your locally synced Current RMS data</p></div>
           <div className="topbar-right">
-            <button className="btn theme-toggle" title="Toggle light / dark mode"
-              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}>
+            <button className="btn theme-toggle" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
+              title="Toggle light / dark mode"
+              onClick={() => { const next = theme === "dark" ? "light" : "dark"; setTheme(next); announce(`${next} mode enabled`); }}>
               {theme === "dark" ? "☀ Light" : "☾ Dark"}
             </button>
             {user.role === "super_admin" && (
-              <button className="btn theme-toggle" title="Show or hide monetary values"
-                onClick={() => { const next = !moneyOn; setMoneyOn(next); setMoneyVisible(next); }}>
+              <button className="btn theme-toggle" aria-pressed={moneyOn}
+                title="Show or hide monetary values"
+                onClick={() => { const next = !moneyOn; setMoneyOn(next); setMoneyVisible(next); announce(next ? "Values visible" : "Values hidden"); }}>
                 {moneyOn ? "◉ Values" : "◌ Values"}
               </button>
             )}
@@ -771,26 +805,23 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
           </div>
         </header>
         <div className="content fade-in" key={page}>
+          <Suspense fallback={<div className="loading-panel"><Spinner label="Loading page…" /></div>}>
           {page === "Dashboard" && <DashboardPage go={setPage} user={user} />}
           {page === "Opportunities" && <OpportunitiesPage user={user} />}
-          {page === "Work Orders" && <WorkOrdersPage />}
-          {page === "Upcoming Jobs" && <UpcomingPage />}
+          {page === "Work Orders" && <WorkOrdersPage user={user} />}
+          {page === "Upcoming Jobs" && <UpcomingPage user={user} />}
           {page === "Product Monitoring" && <ProductsPage user={user} />}
           {page === "Product Groups" && <ProductGroupsPage />}
-          {page === "Monitoring Rules" && <RulesLazy user={user} />}
+          {page === "Monitoring Rules" && <RulesPage user={user} />}
           {page === "Notifications" && <NotificationsPage />}
           {page === "Synchronization Logs" && <SyncLogsPage />}
           {page === "Settings" && <SettingsPage user={user} go={setPage} />}
           {page === "Admin" && <AdminPage user={user} />}
+          </Suspense>
         </div>
       </main>
     </div>
   );
 }
 
-/** Loaded lazily so the rules screen stays isolated from the shell. */
-import RulesPage from "./RulesPage";
-import Icon from "./Icon";
-import Drawer from "./Drawer";
-import Lightbox from "./Lightbox";
-function RulesLazy({ user }: { user: AuthUser }) { return <RulesPage user={user} />; }
+

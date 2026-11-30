@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, post, put, del, type AuthUser } from "./api";
 import { Busy, SkeletonList, SkeletonText } from "./Skeleton";
 import Drawer from "./Drawer";
+import ProductGroupsView from "./ProductGroupsView";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -174,26 +175,7 @@ function DetailView({ detail, user }: { detail: Detail; user: AuthUser }) {
             </button>
           </div>
           {tab === "titles" ? <TitleTree groups={detail.groups.tree} /> : (
-            <div className="group-summary">
-              {detail.groups.byProductGroup.map((g) => (
-                <div className="group-card" key={String(g.productGroupId)}>
-                  <div className="group-card-head">
-                    <strong>{g.name}</strong>
-                    <span>{g.name === "Text items" ? `${g.products.length} lines` : `${g.products.length} products`}</span>
-                  </div>
-                  <ul className="product-list compact">
-                    {g.products.slice(0, 12).map((p) => (
-                      <li key={p.id}>
-                        <span className="product-name">{p.name}</span>
-                        <span className="muted">in {p.titleGroup}</span>
-                        <span className="qty">× {p.quantity ?? 1}</span>
-                      </li>
-                    ))}
-                    {g.products.length > 12 && <li className="muted">+ {g.products.length - 12} more…</li>}
-                  </ul>
-                </div>
-              ))}
-            </div>
+            <ProductGroupsView groups={detail.groups.byProductGroup} />
           )}
           {detail.groups.totals.notes > 0 && (
             <p className="note">{detail.groups.totals.notes} text/note line{detail.groups.totals.notes === 1 ? "" : "s"} omitted from product totals.</p>
@@ -217,11 +199,12 @@ function RuleResults({ rule, onClose, user }: {
   const [periodOpen, setPeriodOpen] = useState(false);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [view, setView] = useState<"list" | "detail">("list");
-  const params = new URLSearchParams({ page: String(page), pageSize: "10", scope });
+  const [pageSize, setPageSize] = useState(25);
+  const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize), scope });
   if (scope === "custom" && from && to) { params.set("from", from); params.set("to", to); }
   const { data, error, loading } = useLoader(
     () => api<DetailPage>(`/rules/${rule.id}/matches/detail?${params}`),
-    [rule.id, page, scope, from, to],
+    [rule.id, page, pageSize, scope, from, to],
   );
   useEffect(() => {
     setView("list"); setDetail(null); setPage(1);
@@ -265,6 +248,12 @@ function RuleResults({ rule, onClose, user }: {
               <button className="btn small" onClick={() => setPeriodOpen((v) => !v)}>
                 {periodOpen ? "Hide period options" : "Review a different period"}
               </button>
+              <label className="inline-select">Rows
+                <select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
+                  <option value={25}>25</option><option value={50}>50</option>
+                  <option value={100}>100</option><option value={100000}>Full</option>
+                </select>
+              </label>
             </div>
             {periodOpen && (
               <div className="toolbar" style={{ marginTop: 10 }}>

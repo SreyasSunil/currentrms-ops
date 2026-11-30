@@ -12,6 +12,9 @@
     "db:migrate": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/db/migrate.ts",
     "cert:generate": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/generate-cert.ts",
     "smoke": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/smoke-test.ts",
+    "security": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/security-test.ts",
+    "verify:transport": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/verify-transport.ts",
+    "uitest": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/ui-test.ts",
     "sync": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/sync-once.ts"
   },
   "dependencies": {

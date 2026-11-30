@@ -143,14 +143,15 @@ columns: image, Product, Product group, Times used, Jobs in window, Last used.
 
 **⚑ Filters** provides: Product group, Stock method (Bulk/Serialised/None),
 Stock type (Rental/Sale/All), Usage (used/never used), a custom contains filter
-(name/barcode/description), Rows per page (10–100), and an explicit
-*Include inactive* checkbox (off by default).
+(name/barcode/description), Rows per page and an explicit *Include inactive*
+checkbox (off by default).
 
 **Why this page exists:** it is your equipment register. It tells you what you
 own, how each item is tracked, and — most importantly — **which jobs use it**.
 Click any product name to open a right-hand slide-over panel listing the
 opportunities that contain it, with quantities, dates, stage, status and
-delivery country. Combine that with
+delivery country. That panel also has **Usage from / Usage to** date boxes so
+you can see usage in a custom timeframe. Combine that with
 the product-group report in Monitoring Rules to plan by department.
 
 Use the search box to filter by product or group name. Sort any column by

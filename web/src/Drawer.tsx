@@ -1,9 +1,9 @@
-import { useEffect, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 
 /**
- * Right-hand slide-over panel. Used wherever a list row has detail that used
- * to expand underneath it — the user keeps their place in the list and never
- * has to scroll down to find the result.
+ * Right-hand slide-over, fixed to the viewport with its own scroll container.
+ * Uses a ref-based close callback so keyboard listeners never re-register
+ * during data loads (a common source of "stuck" panels).
  */
 export default function Drawer({
   open, onClose, title, subtitle, children, wide = false,
@@ -15,31 +15,41 @@ export default function Drawer({
   children: ReactNode;
   wide?: boolean;
 }) {
+  const panelRef = useRef<HTMLElement>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+
+  const stableClose = useCallback(() => closeRef.current(), []);
+
   useEffect(() => {
     if (!open) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") stableClose(); };
     document.addEventListener("keydown", onKey);
     const previous = document.body.style.overflow;
     document.body.style.overflow = "hidden";
+    // Move focus into the panel for keyboard/screen-reader users.
+    panelRef.current?.focus();
     return () => {
       document.removeEventListener("keydown", onKey);
       document.body.style.overflow = previous;
     };
-  }, [open, onClose]);
+  }, [open, stableClose]);
 
   if (!open) return null;
 
   return (
     <div className="drawer-backdrop" onMouseDown={(e) => {
-      if (e.target === e.currentTarget) onClose();
+      if (e.target === e.currentTarget) stableClose();
     }}>
-      <aside className={`drawer ${wide ? "wide" : ""}`} role="dialog" aria-modal="true" aria-label={title}>
+      <aside ref={panelRef} tabIndex={-1} className={`drawer ${wide ? "wide" : ""}`}
+        role="dialog" aria-modal="true" aria-label={title}>
         <header className="drawer-head">
-          <div>
+          <div className="drawer-heading">
             <h2>{title}</h2>
             {subtitle && <p className="muted">{subtitle}</p>}
           </div>
-          <button className="btn small" onClick={onClose} aria-label="Close panel">✕</button>
+          <button type="button" className="btn icon-btn" onClick={stableClose}
+            aria-label="Close panel">✕</button>
         </header>
         <div className="drawer-body">{children}</div>
       </aside>

@@ -5,6 +5,9 @@ import App from "./App";
 import ClerkGate from "./ClerkGate";
 import ClerkErrorBoundary from "./ClerkErrorBoundary";
 import "./styles.css";
+import "./polish.css";
+import "./groups.css";
+import "./uifix.css";
 
 const clerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
 

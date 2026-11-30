@@ -125,12 +125,27 @@ function prepareLocalData(): void {
   const from = windowStart().toISOString();
   run('DELETE FROM opportunity_items WHERE opportunity_id IN (SELECT id FROM opportunities WHERE starts_at < ? OR state IN (0, 1))', [from]);
   run('DELETE FROM opportunities WHERE starts_at < ? OR state IN (0, 1)', [from]);
-
   if (getSetting('item_resolution_v2') !== '1') {
     run('DELETE FROM opportunity_items');
     run('UPDATE opportunities SET items_fetched = 0');
     setSetting('item_resolution_v2', '1');
   }
+  rebuildProductUsage();
+}
+
+/** Aggregate line-item usage once so the products page never scans them. */
+export function rebuildProductUsage(): void {
+  transaction(() => {
+    run("DELETE FROM product_usage");
+    run(`INSERT INTO product_usage (product_id, times_used, last_used_at, recent_jobs)
+         SELECT i.product_id, COUNT(*), MAX(o.starts_at),
+                COUNT(DISTINCT CASE WHEN o.starts_at >= datetime('now', '-2 months')
+                  THEN i.opportunity_id END)
+           FROM opportunity_items i
+           JOIN opportunities o ON o.id = i.opportunity_id
+          WHERE i.product_id IS NOT NULL
+          GROUP BY i.product_id`);
+  });
 }
 
 /** Run a full synchronisation. */
@@ -315,6 +330,7 @@ async function syncEntity(
         count += items.length;
         onpage(i + 1, count);
       }
+      rebuildProductUsage();
       return count;
     }
 

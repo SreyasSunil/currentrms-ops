@@ -85,6 +85,16 @@ CREATE TABLE IF NOT EXISTS product_groups (
 );
 CREATE INDEX IF NOT EXISTS idx_product_groups_name ON product_groups(name);
 
+-- Pre-aggregated product usage, rebuilt once per sync. Reading this table
+-- keeps the Product Monitoring page fast instead of scanning 260k line items
+-- for every request.
+CREATE TABLE IF NOT EXISTS product_usage (
+  product_id   INTEGER PRIMARY KEY,
+  times_used   INTEGER NOT NULL DEFAULT 0,
+  last_used_at TEXT,
+  recent_jobs  INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS products (
   id                INTEGER PRIMARY KEY,
   name              TEXT,

@@ -10,16 +10,18 @@ import cors from "cors";
 import path from "node:path";
 import fs from "node:fs";
 import https from "node:https";
+import type { Request, Response, NextFunction } from "express";
 import { config } from "./config.js";
 import { getDb } from "./db/index.js";
 import { createApiRouter } from "./api/routes.js";
 import { createAuthRouter } from "./api/authRoutes.js";
 import { attachUser, requireAuth, hidePrices, bootstrapSuperAdmin } from "./auth/index.js";
-import { startScheduler } from "./sync/engine.js";
+import { startScheduler, rebuildProductUsage } from "./sync/engine.js";
 import { seedDefaultRules } from "./monitoring/rules.js";
 
 // Ensure the schema exists before serving any request.
 getDb();
+rebuildProductUsage();
 bootstrapSuperAdmin();
 seedDefaultRules();
 
@@ -37,6 +39,14 @@ app.use("/api", (req, res, next) => {
   const originalJson = res.json.bind(res);
   res.json = ((body?: unknown) => originalJson(hidePrices(body, req.user))) as typeof res.json;
   next();
+});
+// Malformed client JSON is an expected, handled 400 — don't spam the console.
+app.use((err: { type?: string; status?: number }, _req: Request, res: Response, next: NextFunction) => {
+  if (err.type === "entity.parse.failed" || err.status === 400) {
+    res.status(400).json({ error: "Malformed JSON body." });
+    return;
+  }
+  next(err);
 });
 app.use("/api", createApiRouter());
 

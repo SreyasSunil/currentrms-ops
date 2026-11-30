@@ -27,4 +27,15 @@ export default defineConfig({
       },
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          if (id.includes("recharts") || id.includes("d3-") || id.includes("victory-vendor")) return "charts";
+          if (id.includes("@clerk")) return "clerk";
+          if (id.includes("node_modules/react") || id.includes("react-dom")) return "react-vendor";
+        },
+      },
+    },
+  },
 });

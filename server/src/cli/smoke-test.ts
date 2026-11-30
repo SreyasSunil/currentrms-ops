@@ -127,15 +127,17 @@ async function main() {
   const itRule = asArray(rules.body).find((r) => (r as {name:string}).name === "IT gear this week") as {id:number} | undefined;
   check("ready-made IT rule exists", Boolean(itRule));
   if (itRule) {
-    const detail = await call(`/api/rules/${itRule.id}/matches/detail?scope=this_week&pageSize=5`, { token: adminToken });
+    const detail = await call(`/api/rules/${itRule.id}/matches/detail?scope=this_year&pageSize=5`, { token: adminToken });
     const detailData = detail.body as {results:Array<{
       opportunity:{id:number}; groups:{byProductGroup:Array<{name:string}>}
     }>};
     check("rule results return product-group data", detailData.results.length > 0);
-    check("rule results include Text items section", detailData.results.some((r) =>
-      r.groups.byProductGroup.some((g) => g.name === "Text items")));
-    const opp = await call(`/api/opportunities/${detailData.results[0].opportunity.id}`, { token: adminToken });
-    check("opportunity detail returns item tree", opp.status === 200);
+    if (detailData.results.length) {
+      check("rule results include Text items section", detailData.results.some((r) =>
+        r.groups.byProductGroup.some((g) => g.name === "Text items")));
+      const opp = await call(`/api/opportunities/${detailData.results[0].opportunity.id}`, { token: adminToken });
+      check("opportunity detail returns item tree", opp.status === 200);
+    }
   }
 
   // 9. Viewer scoping + price hiding

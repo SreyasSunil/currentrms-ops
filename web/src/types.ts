@@ -32,6 +32,16 @@ export interface Meta {
   counts: Record<string, number>;
 }
 
+export interface TreeProduct {
+  id: number; name: string; quantity: number | null; chargeTotal: number | null;
+  productGroupId: number | null; productGroupName: string | null;
+  kind: "product" | "note"; titleGroup: string;
+}
+export interface ProductGroupSummary {
+  productGroupId: number | null; name: string;
+  products: TreeProduct[]; chargeTotal: number;
+}
+
 export interface ColumnDef<T = Record<string, unknown>> {
   key: string;
   label: string;

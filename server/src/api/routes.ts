@@ -250,7 +250,7 @@ export function createApiRouter(): Router {
   // -------------------------------------------------------------------------
   // Synchronisation (local pull from Current RMS)
   // -------------------------------------------------------------------------
-  api.post("/sync", asyncRoute(async (req, res) => {
+  api.post("/sync", requireManager, asyncRoute(async (req, res) => {
     if (isSyncRunning()) {
       res.status(409).json({ error: "A synchronisation is already running." });
       return;
@@ -415,19 +415,20 @@ export function createApiRouter(): Router {
     const customValue = String(req.query.value ?? "").toLowerCase();
     const allowedFields = ["name", "barcode", "description", "tag_list", "group_name"];
 
+    // Usage is pre-aggregated in product_usage at sync time. Selecting only
+    // display columns (not the raw JSON payload) keeps this page fast.
     const rows = all<Record<string, unknown>>(
-      `SELECT p.*, g.name group_name,
-              (p.icon_url IS NOT NULL AND p.icon_url <> '') AS has_icon,
-              (SELECT COUNT(*) FROM opportunity_items i
-                WHERE i.product_id = p.id) times_used,
-              (SELECT MAX(o.starts_at) FROM opportunity_items i
-                JOIN opportunities o ON o.id = i.opportunity_id
-                WHERE i.product_id = p.id) last_used_at,
-              (SELECT COUNT(DISTINCT i.opportunity_id) FROM opportunity_items i
-                JOIN opportunities o2 ON o2.id = i.opportunity_id
-                WHERE i.product_id = p.id AND o2.starts_at >= datetime('now', '-2 months')) recent_jobs
+      `SELECT p.id, p.name, p.description, p.barcode, p.active, p.allowed_stock_type,
+              p.stock_method, p.stock_method_name, p.stock_type_name,
+              p.product_group_id, p.replacement_charge, p.weight, p.tag_list, p.icon_url,
+              g.name group_name,
+              (p.icon_url IS NOT NULL AND p.icon_url <> '') has_icon,
+              COALESCE(u.times_used, 0) times_used,
+              u.last_used_at,
+              COALESCE(u.recent_jobs, 0) recent_jobs
          FROM products p
-         LEFT JOIN product_groups g ON g.id = p.product_group_id`,
+         LEFT JOIN product_groups g ON g.id = p.product_group_id
+         LEFT JOIN product_usage u ON u.product_id = p.id`,
     ).filter((r) => {
       if (!includeInactive && Number(r.active) !== 1) return false;
       if (groupId != null && Number(r.product_group_id) !== groupId) return false;
@@ -481,6 +482,8 @@ export function createApiRouter(): Router {
   /** Which jobs actually use a product — the reason product monitoring exists. */
   api.get("/products/:id/jobs", (req, res) => {
     const allowed = new Set(allowedStates(req.user));
+    const from = typeof req.query.from === "string" ? req.query.from : null;
+    const to = typeof req.query.to === "string" ? req.query.to : null;
     const jobs = all<Record<string, unknown>>(
       `SELECT o.id, o.number, o.subject, o.starts_at, o.state_name, o.status_name,
               json_extract(vm.primary_address, '$.country_name') delivery_country,
@@ -489,8 +492,10 @@ export function createApiRouter(): Router {
          JOIN opportunities o ON o.id = i.opportunity_id
          LEFT JOIN members vm ON vm.id = o.venue_id
         WHERE i.product_id = ?
-        GROUP BY o.id ORDER BY o.starts_at DESC LIMIT 100`,
-      [Number(req.params.id)],
+          AND (? IS NULL OR o.starts_at >= ?)
+          AND (? IS NULL OR o.starts_at <= ?)
+        GROUP BY o.id ORDER BY o.starts_at DESC LIMIT 500`,
+      [Number(req.params.id), from, from, to, to],
     );
     const scoped = !isSuperAdmin(req.user)
       ? jobs.filter((j) => allowed.has(Number(get<{ state: number }>("SELECT state FROM opportunities WHERE id = ?", [j.id])?.state)))
@@ -558,7 +563,7 @@ export function createApiRouter(): Router {
   api.get("/rules/:id/matches/detail", (req, res) => {
     const ruleId = Number(req.params.id);
     const page = intParam(req.query.page, 1, 1, 100_000);
-    const pageSize = intParam(req.query.pageSize, 10, 1, 50);
+    const pageSize = intParam(req.query.pageSize, 25, 1, 100_000);
     const scope = typeof req.query.scope === "string" ? req.query.scope : "all";
     const fromRaw = typeof req.query.from === "string" ? req.query.from : null;
     const toRaw = typeof req.query.to === "string" ? req.query.to : null;

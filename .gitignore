@@ -17,4 +17,7 @@ test-output.txt
 eval.json
 detail.json
 *.tmp
+test-login.json
+p.json
+*.png
 *.tsbuildinfo

@@ -81,7 +81,9 @@ full sync every `SYNC_INTERVAL_MINUTES` (default 15).
 | `npm run build` | Compile server + build web |
 | `npm run typecheck` | TypeScript check for both workspaces |
 | `npm run test` | Run the 160 backend tests |
-| `npm run smoke -w server` | 34 end-to-end checks against the running server |
+| `npm run smoke -w server` | 37 end-to-end checks against the running server |
+| `npm run security -w server` | 60 security checks (auth, injection, roles, switches) |
+| `npm run verify:transport -w server` | Static read-only guarantee verification |
 | `npm run db:migrate` | Apply SQLite schema |
 | `npm run sync` | One-off full sync via CLI |
 
