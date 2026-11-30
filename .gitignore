@@ -20,4 +20,5 @@ detail.json
 test-login.json
 p.json
 *.png
+!web/public/favicon.png
 *.tsbuildinfo
