@@ -305,9 +305,12 @@ user and point them at `/local-login`.
 
 ---
 
-## Date format
+## 13. Date format & timezone
 
-Dates are stored and used **exactly as Current RMS returns them** — no timezone conversion anywhere. The raw UTC instant `2026-09-30T23:00:00.000Z` is displayed as **30/09/2026 23:00** (DD/MM/YYYY HH:MM), and date filters compare that same raw calendar day. What you see matches the stored value.
+Dates are stored in UTC but displayed as **DD/MM/YYYY HH:MM** in the document
+timezone (`CURRENT_RMS_TIME_ZONE`, falling back to the computer's timezone).
+This matches Current RMS. All date filters compare **local calendar days**, so
+an event at 21:00 UTC on 15 July is correctly treated as 16 July in Dubai.
 
 ## 14. Quick reference
 

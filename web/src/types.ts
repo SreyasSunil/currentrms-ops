@@ -50,26 +50,40 @@ export interface ColumnDef<T = Record<string, unknown>> {
   render?: (row: T) => ReactNode;
 }
 
-/** Format raw date values as DD/MM/YYYY HH:MM — no timezone conversion. */
-function parts(v: string): { d: string; m: string; y: string; hh: string; mm: string } | null {
-  const match = v.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
-  if (!match) return null;
-  const [, y, m, d, hh, mm] = match;
-  return { d, m, y, hh, mm };
+/** Timezone used for all date display; set from /api/meta on app load. */
+let displayZone = localStorage.getItem("currentrms.timeZone")
+  || Intl.DateTimeFormat().resolvedOptions().timeZone
+  || "UTC";
+export function setDisplayTimeZone(zone: string | null | undefined): void {
+  if (!zone) return;
+  displayZone = zone;
+  localStorage.setItem("currentrms.timeZone", zone);
 }
+export function getDisplayTimeZone(): string { return displayZone; }
 
-/** Raw instant → DD/MM/YYYY HH:MM exactly as stored in Current RMS. */
+/** DD/MM/YYYY HH:MM in the document timezone, matching Current RMS. */
 export function dateTime(v: string | null): string {
   if (!v) return "—";
-  const p = parts(v);
-  return p ? `${p.d}/${p.m}/${p.y} ${p.hh}:${p.mm}` : String(v);
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: displayZone, day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("day")}/${get("month")}/${get("year")} ${hour}:${get("minute")}`;
 }
-
-/** Raw instant → DD/MM/YYYY. */
+/** DD/MM/YYYY (same timezone). */
 export const date = (v: string | null): string => {
   if (!v) return "—";
-  const p = parts(v);
-  return p ? `${p.d}/${p.m}/${p.y}` : String(v);
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: displayZone, day: "2-digit", month: "2-digit", year: "numeric",
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("day")}/${get("month")}/${get("year")}`;
 };
 
 export const setMoneyVisible = (visible: boolean) => {
