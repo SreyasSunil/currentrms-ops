@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, post, put, del, type AuthUser } from "./api";
+import { dateTime } from "./types";
 import { Busy, SkeletonList, SkeletonText, SkeletonDrawer } from "./Skeleton";
 import Drawer from "./Drawer";
 import DateRange from "./DateRange";
@@ -286,7 +287,7 @@ function RuleResults({ rule, onClose, user }: {
                           <code>{o.number ?? ((user.role === "super_admin" || user.role === "admin") ? `#${o.id}` : "—")}</code>
                           <span className="result-subject">{o.subject ?? "Untitled job"}</span>
                           <span className="muted">{o.member_name ?? "—"}</span>
-                          <span className="muted">{date(o.starts_at)}</span>
+                          <span className="muted">{dateTime(o.starts_at)}</span>
                         </button>
                       </div>
                     );

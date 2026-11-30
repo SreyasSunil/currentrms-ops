@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { getDisplayTimeZone } from "./types";
 
 export interface Range { from: string; to: string }
 
@@ -10,16 +11,20 @@ const PRESETS: Array<{ key: string; label: string; days: number | null }> = [
   { key: "custom", label: "Custom", days: -1 },
 ];
 
-function iso(d: Date) { return d.toISOString().slice(0, 10); }
+function key(d: Date) {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: getDisplayTimeZone(), year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(d);
+}
 function daysAgo(n: number) {
   const d = new Date();
   d.setDate(d.getDate() - n);
-  return iso(d);
+  return key(d);
 }
 function matchPreset(from: string, to: string): string {
   if (!from && !to) return "all";
   for (const p of PRESETS) {
-    if (p.days && p.days > 0 && from === daysAgo(p.days) && to === iso(new Date())) return p.key;
+    if (p.days && p.days > 0 && from === daysAgo(p.days) && to === key(new Date())) return p.key;
   }
   return "custom";
 }
@@ -44,11 +49,11 @@ export default function DateRange({
     setPreset(matchPreset(value.from, value.to));
   }, [value.from, value.to]);
 
-  function pick(key: string) {
-    setPreset(key);
-    const days = PRESETS.find((p) => p.key === key)?.days;
+  function pick(presetKey: string) {
+    setPreset(presetKey);
+    const days = PRESETS.find((p) => p.key === presetKey)?.days;
     if (days === null) { onChange({ from: "", to: "" }); return; }
-    if (days && days > 0) { onChange({ from: daysAgo(days), to: iso(new Date()) }); return; }
+    if (days && days > 0) { onChange({ from: daysAgo(days), to: key(new Date()) }); return; }
   }
   function set(which: keyof Range, v: string) {
     setPreset("custom");

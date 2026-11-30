@@ -17,6 +17,7 @@ import { runSync, getLastSuccessfulSync, isSyncRunning } from "../sync/engine.js
 import type { SyncEntity } from "../crm/types.js";
 import { scopeRows, allowedStates, requireManager, isSuperAdmin, type User } from "../auth/index.js";
 import { resolveTimeZone, bucketKey, parseInstant, resolveDateScope } from "../domain/duration.js";
+import { inDayRange, dayKey } from "../domain/display.js";
 import { buildItemTree } from "../domain/itemTree.js";
 import { windowStart } from "../sync/engine.js";
 import {
@@ -86,12 +87,8 @@ function filterRows(rows: Record<string, unknown>[], req: Request): Record<strin
       if (!hay.includes(p.search)) return false;
     }
     if (p.from || p.to) {
-      const dayRaw = r.starts_at ?? r.ends_at;
-      const d = parseInstant(dayRaw);
-      if (!d) return false;
-      const day = d.toISOString().slice(0, 10);
-      if (p.from && day < p.from) return false;
-      if (p.to && day > p.to) return false;
+      // Compare calendar days in the document timezone, not UTC string slices.
+      if (!inDayRange(r.starts_at ?? r.ends_at, p.from, p.to, tz())) return false;
     }
     if (p.country && String(r.country_code ?? "") !== p.country) return false;
     if (p.owner != null && Number(r.owned_by) !== p.owner) return false;
@@ -301,8 +298,7 @@ export function createApiRouter(): Router {
       from = range.from; to = range.to;
     }
     let rows = allOpportunities(req);
-    if (from) rows = rows.filter((r) => String(r.starts_at ?? "").slice(0, 10) >= from);
-    if (to) rows = rows.filter((r) => String(r.starts_at ?? "").slice(0, 10) <= to);
+    rows = rows.filter((r) => inDayRange(r.starts_at, from, to, tz()));
     const workOrders = rows.filter((r) => Number(r.is_work_order) === 1);
     const active = rows.filter((r) => ![40, 50, 60, 70].includes(Number(r.status)));
     const totalValue = active.reduce((s, r) => s + (Number(r.charge_total) || 0), 0);
@@ -395,8 +391,7 @@ export function createApiRouter(): Router {
     );
     const from = range.from;
     const to = range.to;
-    if (from) rows = rows.filter((r) => String(r.starts_at ?? "").slice(0, 10) >= from);
-    if (to) rows = rows.filter((r) => String(r.starts_at ?? "").slice(0, 10) <= to);
+    rows = rows.filter((r) => inDayRange(r.starts_at, from, to, tz()));
     rows.sort((a, b) => String(a.starts_at ?? "9999").localeCompare(String(b.starts_at ?? "9999")));
     res.json({ scope: scopeRaw, range, includeQuotations, ...pageOf(filterRows(rows, req), req) });
   });
@@ -498,11 +493,10 @@ export function createApiRouter(): Router {
          JOIN opportunities o ON o.id = i.opportunity_id
          LEFT JOIN members vm ON vm.id = o.venue_id
         WHERE i.product_id = ?
-          AND (? IS NULL OR o.starts_at >= ?)
-          AND (? IS NULL OR o.starts_at <= ?)
         GROUP BY o.id ORDER BY o.starts_at DESC LIMIT 500`,
-      [Number(req.params.id), from, from, to, to],
+      [Number(req.params.id)],
     );
+    rows = rows.filter((r) => inDayRange(r.starts_at, from, to, tz()));
     if (countries.length) rows = rows.filter((r) => countries.includes(String(r.delivery_country ?? "")));
     const scoped = !isSuperAdmin(req.user)
       ? rows.filter((j) => allowed.has(Number(get<{ state: number }>("SELECT state FROM opportunities WHERE id = ?", [j.id])?.state)))
@@ -591,10 +585,7 @@ export function createApiRouter(): Router {
         "SELECT state, starts_at FROM opportunities WHERE id = ?", [m.opportunity_id],
       );
       if (!row || !allowed.has(Number(row.state))) return false;
-      const day = String(row.starts_at ?? "").slice(0, 10);
-      if (from && day < from) return false;
-      if (to && day > to) return false;
-      return true;
+      return inDayRange(row.starts_at, from, to, tz());
     });
     const slice = matches.slice((page - 1) * pageSize, page * pageSize);
     const results = slice.map((m) => {

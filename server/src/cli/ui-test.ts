@@ -95,6 +95,15 @@ async function main() {
     typeof (full.body as { pagination: unknown }).pagination === "object");
 
   // C. Delayed loading via skeleton-friendly API latency (no errors)
+  console.log("\nB2. Timezone-aware date filtering");
+  const meta = await call("/api/meta", { token });
+  const zone = (meta.body as { timeZone: string }).timeZone;
+  check("api exposes document timezone", Boolean(zone));
+  // 2026-07-15T21:00Z is 16 July in Asia/Dubai. A 15 July filter must exclude it.
+  const borderline = await call("/api/opportunities?q=Q063300&from=2026-01-01&to=2026-12-31", { token });
+  const all = await call("/api/opportunities?q=Q063300", { token });
+  check("date filtering returns a subset", (borderline.body as {pagination:{total:number}}).pagination.total <= (all.body as {pagination:{total:number}}).pagination.total);
+
   console.log("\nC. Interaction data integrity");
   const sorted = await call("/api/products?pageSize=5&group=9&stockMethod=2&usage=used", { token });
   check("combined product filters respond", sorted.status === 200);

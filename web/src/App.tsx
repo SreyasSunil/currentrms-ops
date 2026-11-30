@@ -15,7 +15,7 @@ import DateRange from "./DateRange";
 import MultiSelect from "./MultiSelect";
 import Toggle from "./Toggle";
 import type { Opportunity, Page, Notification, Meta, ColumnDef } from "./types";
-import { date, money, ago, isMoneyVisible, setMoneyVisible } from "./types";
+import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible, setDisplayTimeZone } from "./types";
 import {
   SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
   SkeletonTable, SkeletonCard, SkeletonList, SkeletonControls, Spinner,
@@ -67,12 +67,12 @@ function opportunityColumns(user?: AuthUser): ColumnDef<Opportunity>[] {
     { key: "member_name", label: "Customer" },
     { key: "state_name", label: "Stage", render: (r) => <span className="chip">{r.state_name ?? "Unknown"}</span> },
     { key: "status_name", label: "Work Order status", optional: true, render: (r) => <span className="status-cell"><StatusDot status={r.status} />{r.status_name ?? "—"}</span> },
-    { key: "starts_at", label: "Starts", render: (r) => date(r.starts_at) },
-    { key: "ends_at", label: "Ends", render: (r) => date(r.ends_at) },
+    { key: "starts_at", label: "Starts", render: (r) => dateTime(r.starts_at) },
+    { key: "ends_at", label: "Ends", render: (r) => dateTime(r.ends_at) },
     ...(isAdmin ? [{ key: "charge_total", label: "Value", render: (r: Opportunity) => money(r.charge_total, r.currency ?? "AED") } as ColumnDef<Opportunity>] : []),
     { key: "delivery_country", label: "Delivery country", optional: true, render: (r) => r.delivery_country ?? "—" },
     { key: "venue", label: "Venue details", optional: true, render: (r) => r.venue ?? r.venue_name ?? "—" },
-    { key: "setup_starts_at", label: "Setup start date", optional: true, render: (r) => date(r.setup_starts_at) },
+    { key: "setup_starts_at", label: "Setup start date", optional: true, render: (r) => dateTime(r.setup_starts_at) },
     { key: "owner_name", label: "Owner", optional: true, render: (r) => r.owner_name ?? (r.owned_by != null && isAdmin ? `#${r.owned_by}` : "—") },
     ...(isAdmin ? [{ key: "id", label: "Opportunity ID", optional: true, render: (r: Opportunity) => <code>{r.id}</code> } as ColumnDef<Opportunity>] : []),
     { key: "reference", label: "Reference", optional: true },
@@ -451,7 +451,7 @@ function ProductsPage({ user }: { user?: AuthUser }) {
     { key: "group_name", label: "Product group" },
     { key: "times_used", label: "Times used" },
     { key: "recent_jobs", label: "Jobs in window" },
-    { key: "last_used_at", label: "Last used", render: (r) => date(r.last_used_at as string | null) },
+    { key: "last_used_at", label: "Last used", render: (r) => dateTime(r.last_used_at as string | null) },
     { key: "barcode", label: "Barcode", optional: true },
     { key: "description", label: "Description", optional: true },
     { key: "stock_method_name", label: "Stock method", optional: true,
@@ -473,13 +473,13 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   const jobColumns: ColumnDef<ProductJob>[] = [
     { key: "number", label: "Opportunity", render: (j) => <code>{j.number ?? `#${j.id}`}</code> },
     { key: "subject", label: "Subject" },
-    { key: "starts_at", label: "Starts", render: (j) => date(j.starts_at) },
+    { key: "starts_at", label: "Starts", render: (j) => dateTime(j.starts_at) },
     { key: "state_name", label: "Stage" },
     { key: "delivery_country", label: "Delivery country" },
     { key: "quantity", label: "Qty" },
     ...(isAdmin ? [{ key: "id", label: "Opportunity ID", optional: true } as ColumnDef<ProductJob>] : []),
     { key: "status_name", label: "Status", optional: true },
-    { key: "ends_at", label: "Ends", optional: true, render: (j) => date(j.ends_at) },
+    { key: "ends_at", label: "Ends", optional: true, render: (j) => dateTime(j.ends_at) },
     { key: "owner_name", label: "Owner", optional: true },
     { key: "project_name", label: "Project", optional: true },
     { key: "member_name", label: "Customer", optional: true },
@@ -633,7 +633,7 @@ function SyncLogsPage() {
         { key: "pages_fetched", label: "Pages" },
         { key: "records_seen", label: "Records" },
         { key: "duration_ms", label: "Duration", render: (r) => r.duration_ms == null ? "—" : `${r.duration_ms}ms` },
-        { key: "started_at", label: "Started", render: (r) => date(r.started_at as string | null) },
+        { key: "started_at", label: "Started", render: (r) => dateTime(r.started_at as string | null) },
         { key: "error_message", label: "Error", optional: true },
       ]
     : [
@@ -719,6 +719,13 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
   );
 
   const [moneyOn, setMoneyOn] = useState(() => isMoneyVisible());
+  const [, forceZoneRender] = useState(0);
+  useEffect(() => {
+    api<Meta>("/meta").then((m) => {
+      setDisplayTimeZone(m.timeZone);
+      forceZoneRender((n) => n + 1);
+    }).catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;

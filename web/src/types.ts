@@ -50,10 +50,40 @@ export interface ColumnDef<T = Record<string, unknown>> {
   render?: (row: T) => ReactNode;
 }
 
+/** Timezone used for all date display; set from /api/meta on app load. */
+let displayZone = localStorage.getItem("currentrms.timeZone")
+  || Intl.DateTimeFormat().resolvedOptions().timeZone
+  || "UTC";
+export function setDisplayTimeZone(zone: string | null | undefined): void {
+  if (!zone) return;
+  displayZone = zone;
+  localStorage.setItem("currentrms.timeZone", zone);
+}
+export function getDisplayTimeZone(): string { return displayZone; }
+
+/** DD/MM/YYYY HH:MM in the document timezone, matching Current RMS. */
+export function dateTime(v: string | null): string {
+  if (!v) return "—";
+  const d = new Date(v);
+  if (Number.isNaN(d.getTime())) return String(v);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: displayZone, day: "2-digit", month: "2-digit", year: "numeric",
+    hour: "2-digit", minute: "2-digit", hour12: false,
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("day")}/${get("month")}/${get("year")} ${hour}:${get("minute")}`;
+}
+/** DD/MM/YYYY (same timezone). */
 export const date = (v: string | null): string => {
   if (!v) return "—";
   const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString();
+  if (Number.isNaN(d.getTime())) return String(v);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: displayZone, day: "2-digit", month: "2-digit", year: "numeric",
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("day")}/${get("month")}/${get("year")}`;
 };
 
 export const setMoneyVisible = (visible: boolean) => {

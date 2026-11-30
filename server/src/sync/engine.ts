@@ -139,12 +139,12 @@ export function rebuildProductUsage(): void {
     run("DELETE FROM product_usage");
     run(`INSERT INTO product_usage (product_id, times_used, last_used_at, recent_jobs)
          SELECT i.product_id, COUNT(*), MAX(o.starts_at),
-                COUNT(DISTINCT CASE WHEN o.starts_at >= datetime('now', '-2 months')
+                COUNT(DISTINCT CASE WHEN o.starts_at >= ?
                   THEN i.opportunity_id END)
            FROM opportunity_items i
            JOIN opportunities o ON o.id = i.opportunity_id
           WHERE i.product_id IS NOT NULL
-          GROUP BY i.product_id`);
+          GROUP BY i.product_id`, [windowStart().toISOString()]);
   });
 }
 
@@ -307,9 +307,9 @@ async function syncEntity(
       // changed since the last sync. Keeps ongoing API volume small.
       const targets = all<{ id: number }>(
         `SELECT id FROM opportunities
-          WHERE starts_at >= ? AND (is_work_order = 1 OR starts_at >= datetime('now')) AND (items_fetched = 0 OR crm_updated_at > last_seen_at)
+          WHERE starts_at >= ? AND (is_work_order = 1 OR starts_at >= ?) AND (items_fetched = 0 OR crm_updated_at > last_seen_at)
           ORDER BY id`,
-        [windowStart().toISOString()],
+        [windowStart().toISOString(), new Date().toISOString()],
       );
       for (let i = 0; i < targets.length; i++) {
         const oppId = targets[i].id;

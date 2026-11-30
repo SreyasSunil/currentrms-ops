@@ -305,7 +305,14 @@ user and point them at `/local-login`.
 
 ---
 
-## 13. Quick reference
+## 13. Date format & timezone
+
+Dates are stored in UTC but displayed as **DD/MM/YYYY HH:MM** in the document
+timezone (`CURRENT_RMS_TIME_ZONE`, falling back to the computer's timezone).
+This matches Current RMS. All date filters compare **local calendar days**, so
+an event at 21:00 UTC on 15 July is correctly treated as 16 July in Dubai.
+
+## 14. Quick reference
 
 | Task | Where |
 |---|---|
