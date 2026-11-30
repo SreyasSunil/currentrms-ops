@@ -11,17 +11,21 @@ interface TableState {
   sortDir: SortDir;
 }
 
+export const PAGE_SIZE_OPTIONS = [25, 50, 100, 0] as const; // 0 = Full
+export const apiPageSize = (size: number): number => size === 0 ? 100_000 : size;
+
 /**
  * The single table component used everywhere in the app.
  *
- * Per table (identified by `tableId`) it persists the user's column order,
- * visibility and sort in localStorage. Headers sort; the Columns menu can
- * hide columns and move them up/down. Skeleton and pagination states are
- * built in so every table behaves identically.
+ * Per table (identified by `tableId`) it persists column order, visibility
+ * and sort. Headers sort; the Columns menu hides/reorders columns. A shared
+ * Rows selector offers 25 / 50 / 100 / Full. Server-paginated tables receive
+ * `pagination` + `onPage`; otherwise the table pages locally.
  */
 export function DataTable<T extends { id?: number }>({
   tableId, columns, rows, pagination, onPage, empty,
   showPicker = true, loading = false, dense = false,
+  pageSize = 0, onPageSize,
 }: {
   tableId: string;
   columns: ColumnDef<T>[];
@@ -32,6 +36,9 @@ export function DataTable<T extends { id?: number }>({
   showPicker?: boolean;
   loading?: boolean;
   dense?: boolean;
+  /** 0 means "Full" (no client-side slicing). */
+  pageSize?: number;
+  onPageSize?: (n: number) => void;
 }) {
   const storageKey = `currentrms.table.${tableId}`;
   const signature = useMemo(() => columns.map((c) => `${c.key}:${c.optional ? 1 : 0}`).join("|"), [columns]);
@@ -50,19 +57,17 @@ export function DataTable<T extends { id?: number }>({
       const saved = JSON.parse(raw) as Partial<TableState>;
       if (saved.sig !== signature) return defaults;
       return {
+        sig: signature,
         order: [...(saved.order ?? []).filter((k) => defaults.order.includes(k)),
           ...defaults.order.filter((k) => !(saved.order ?? []).includes(k))],
         visible: { ...defaults.visible, ...(saved.visible ?? {}) },
         sortKey: saved.sortKey && defaults.order.includes(saved.sortKey) ? saved.sortKey : null,
         sortDir: saved.sortDir ?? null,
-        sig: signature,
       };
     } catch { return defaults; }
   });
   const [pickerOpen, setPickerOpen] = useState(false);
   const [localPage, setLocalPage] = useState(1);
-  const page = pagination?.page ?? localPage;
-  const pages = pagination?.pages ?? 1;
 
   useEffect(() => {
     try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* storage disabled */ }
@@ -103,9 +108,23 @@ export function DataTable<T extends { id?: number }>({
       c!.optional ? state.visible[c!.key] === true : state.visible[c!.key] !== false
     ));
 
+  // Server pagination when provided; otherwise page locally using pageSize.
+  const serverPage = pagination?.page ?? localPage;
+  const serverPages = pagination?.pages ?? 1;
+  const clientPages = pageSize > 0 ? Math.ceil(sorted.length / pageSize) : 1;
+  const page = serverPage;
+  const pages = pagination ? serverPages : clientPages;
+  const visibleRows = pagination || pageSize === 0
+    ? sorted
+    : sorted.slice((localPage - 1) * pageSize, localPage * pageSize);
+
   function goTo(next: number) {
-    if (onPage) onPage(next);
+    if (pagination && onPage) onPage(next);
     else setLocalPage(next);
+  }
+  function changeSize(next: number) {
+    setLocalPage(1);
+    onPageSize?.(next);
   }
 
   return (
@@ -113,6 +132,14 @@ export function DataTable<T extends { id?: number }>({
       <div className="table-toolbar">
         <span className="muted">{rows.length} shown{pagination ? ` of ${pagination.total}` : ""}</span>
         <div className="table-toolbar-actions">
+          <label className="inline-select">Rows
+            <select value={pageSize} onChange={(e) => changeSize(Number(e.target.value))}
+              aria-label="Rows per page">
+              {PAGE_SIZE_OPTIONS.map((n) => (
+                <option key={n} value={n}>{n === 0 ? "Full" : n}</option>
+              ))}
+            </select>
+          </label>
           {showPicker && (
             <div className="column-picker">
               <button className="btn small" onClick={() => setPickerOpen((v) => !v)}
@@ -149,7 +176,7 @@ export function DataTable<T extends { id?: number }>({
         </div>
       </div>
       {loading ? (
-        <SkeletonTable rows={Math.min(8, pagination?.pageSize ?? 6)} columns={shown.length || 5} />
+        <SkeletonTable rows={Math.min(8, pageSize || 6)} columns={shown.length || 5} />
       ) : sorted.length === 0 ? (
         <div className="empty"><div className="empty-icon">◌</div><p>{empty ?? "No records to display."}</p></div>
       ) : (
@@ -169,7 +196,7 @@ export function DataTable<T extends { id?: number }>({
               ))}
             </tr></thead>
             <tbody>
-              {sorted.map((row, i) => (
+              {visibleRows.map((row, i) => (
                 <tr key={row.id ?? i}>
                   {shown.map((c) => (
                     <td key={c.key}>

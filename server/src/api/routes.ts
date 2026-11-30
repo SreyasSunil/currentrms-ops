@@ -265,12 +265,12 @@ export function createApiRouter(): Router {
   }));
 
   api.get("/sync/runs", (req, res) => {
-    const limit = intParam(req.query.limit, 50, 1, 200);
+    const limit = intParam(req.query.limit, 50, 1, 100_000);
     res.json(all(`SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT ${limit}`));
   });
 
   api.get("/errors", (req, res) => {
-    const limit = intParam(req.query.limit, 50, 1, 200);
+    const limit = intParam(req.query.limit, 50, 1, 100_000);
     res.json(all(`SELECT * FROM api_errors ORDER BY occurred_at DESC LIMIT ${limit}`));
   });
 
@@ -345,7 +345,7 @@ export function createApiRouter(): Router {
         byCountry: Object.entries(byCountry).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })),
         byMonth: Object.entries(byMonth).sort().map(([name, count]) => ({ name, count })),
       },
-      upcoming: pageOf(filterRows(upcoming, req), req).items.slice(0, 8),
+      upcoming: pageOf(filterRows(upcoming, req), req).items,
     });
   });
 
@@ -621,7 +621,7 @@ export function createApiRouter(): Router {
   // Notifications
   // -------------------------------------------------------------------------
   api.get("/notifications", (req, res) => {
-    const limit = intParam(req.query.limit, 100, 1, 500);
+    const limit = intParam(req.query.limit, 100, 1, 100_000);
     res.json(all(`SELECT * FROM notifications ORDER BY created_at DESC LIMIT ${limit}`));
   });
 

@@ -9,8 +9,8 @@ const Login = lazy(() => import("./Login"));
 import Icon from "./Icon";
 import Drawer from "./Drawer";
 import Lightbox from "./Lightbox";
-import { useDebounced, announce } from "./hooks";
-import { DataTable } from "./DataTable";
+import { useDebounced, announce, usePreference } from "./hooks";
+import { DataTable, apiPageSize } from "./DataTable";
 import DateRange from "./DateRange";
 import MultiSelect from "./MultiSelect";
 import Toggle from "./Toggle";
@@ -102,10 +102,11 @@ function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
 // Pages
 // ---------------------------------------------------------------------------
 function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUser }) {
+  const [pageSize, setPageSize] = usePreference<number>("dashboard.pageSize", 25);
   const [scope, setScope] = useState("this_year");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const qs = new URLSearchParams({ scope });
+  const qs = new URLSearchParams({ scope, pageSize: String(apiPageSize(pageSize)) });
   if (scope === "custom" && from && to) { qs.set("from", from); qs.set("to", to); }
   const { data, error, loading, reload } = useLoad(
     () => api<DashboardData>(`/dashboard?${qs}`), [scope, from, to],
@@ -222,7 +223,8 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
       </Card>
       <Card title="Coming up next" actions={<button className="btn small" onClick={() => go("Upcoming Jobs")}>All upcoming</button>}>
         <DataTable tableId="dashboard-upcoming" columns={upcomingColumns}
-          rows={data.upcoming} showPicker={false} empty="Nothing scheduled soon." />
+          rows={data.upcoming} showPicker={false} empty="Nothing scheduled soon."
+          pageSize={pageSize} onPageSize={setPageSize} />
       </Card>
     </div>
   );
@@ -253,6 +255,7 @@ interface FilterOptions {
 function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
   endpoint: string; title: string; sub?: string; user?: AuthUser; fixedState?: number;
 }) {
+  const [pageSize, setPageSize] = usePreference<number>(`pagesize.${endpoint}`, 25);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
@@ -280,7 +283,7 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
 
   const { data, error, loading, reload } = useLoad(
     () => api<Page<Opportunity>>(`${endpoint}?${qs}`),
-    [endpoint, page, search, chosenState, status, country, owner, from, to],
+    [endpoint, page, pageSize, search, chosenState, status, country, owner, from, to],
   );
 
   function clear() {
@@ -324,7 +327,7 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
       {error ? <ErrorBox message={error} /> : (
         <DataTable tableId={endpoint.replace(/[^a-z]/gi, "")} columns={opportunityColumns(user)}
           rows={data?.items ?? []} pagination={data?.pagination} onPage={setPage} loading={loading}
-          empty="No opportunities match your filters." />
+          empty="No opportunities match your filters." pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
       )}
     </Card>
   );
@@ -340,14 +343,15 @@ function WorkOrdersPage({ user }: { user?: AuthUser }) {
 }
 
 function UpcomingPage({ user }: { user?: AuthUser }) {
+  const [pageSize, setPageSize] = usePreference<number>("pagesize.upcoming", 25);
   const [scope, setScope] = useState("next_30_days");
   const [page, setPage] = useState(1);
   const [includeQuotations, setIncludeQuotations] = useState(false);
-  const qs = new URLSearchParams({ scope, page: String(page), pageSize: "25" });
+  const qs = new URLSearchParams({ scope, page: String(page), pageSize: String(apiPageSize(pageSize)) });
   if (includeQuotations) qs.set("includeQuotations", "true");
   const { data, error, loading } = useLoad(
     () => api<Page<Opportunity> & { range: { from: string | null; to: string | null } }>(`/upcoming?${qs}`),
-    [scope, page, includeQuotations],
+    [scope, page, pageSize, includeQuotations],
   );
   return (
     <Card title="Upcoming jobs" sub={data ? `Window: ${data.range.from ?? "∞"} → ${data.range.to ?? "∞"}` : undefined}
@@ -363,7 +367,8 @@ function UpcomingPage({ user }: { user?: AuthUser }) {
       </div>}>
       {error ? <ErrorBox message={error} /> : (
         <DataTable tableId="upcoming" columns={opportunityColumns(user)} rows={data?.items ?? []}
-          pagination={data?.pagination} onPage={setPage} loading={loading} empty="No jobs in this window." />
+          pagination={data?.pagination} onPage={setPage} loading={loading} empty="No jobs in this window."
+          pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
       )}
     </Card>
   );
@@ -379,7 +384,7 @@ interface ProductGroupOption { id: number; name: string; product_count: number }
 
 function ProductsPage({ user }: { user?: AuthUser }) {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = usePreference<number>("pagesize.products", 25);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [group, setGroup] = useState("");
@@ -394,10 +399,11 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   const [jobsFrom, setJobsFrom] = useState("");
   const [jobsTo, setJobsTo] = useState("");
   const [jobsCountries, setJobsCountries] = useState<string[]>([]);
+  const [jobsPageSize, setJobsPageSize] = usePreference<number>("pagesize.productjobs", 25);
   const [lightbox, setLightbox] = useState<{ id: number; name: string } | null>(null);
   const { data: groups } = useLoad(() => api<ProductGroupOption[]>("/product-groups"), []);
 
-  const qs = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  const qs = new URLSearchParams({ page: String(page), pageSize: String(apiPageSize(pageSize)) });
   if (search) qs.set("q", search);
   if (group) qs.set("group", group);
   if (stockMethod) qs.set("stockMethod", stockMethod);
@@ -535,7 +541,8 @@ function ProductsPage({ user }: { user?: AuthUser }) {
       {error ? <ErrorBox message={error} /> : (
         <DataTable tableId="products" columns={columns}
           rows={(data?.items ?? []) as ProductRow[]} pagination={data?.pagination} onPage={setPage}
-          loading={loading} empty="No products match your filters." />
+          loading={loading} empty="No products match your filters."
+          pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }} />
       )}
       <Drawer
         open={openProduct != null}
@@ -562,7 +569,8 @@ function ProductsPage({ user }: { user?: AuthUser }) {
           <>
             <DataTable tableId="product-jobs" columns={jobColumns}
               rows={productJobs ?? []} loading={jobsLoading} dense
-              empty="No synced jobs use this product in the selected period." />
+              empty="No synced jobs use this product in the selected period."
+              pageSize={jobsPageSize} onPageSize={setJobsPageSize} />
           </>
         )}
       </Drawer>
@@ -576,6 +584,7 @@ function ProductsPage({ user }: { user?: AuthUser }) {
 }
 
 function ProductGroupsPage() {
+  const [pageSize, setPageSize] = usePreference<number>("pagesize.productgroups", 25);
   const { data, error, loading } = useLoad(() => api<Array<Record<string, unknown>>>("/product-groups"), []);
   type Group = Record<string, unknown> & { id?: number };
   const columns: ColumnDef<Group>[] = [
@@ -588,7 +597,7 @@ function ProductGroupsPage() {
     <Card title="Product groups" sub="Groups are derived from your products and line items">
       {error ? <ErrorBox message={error} /> : (
         <DataTable tableId="productgroups" columns={columns} rows={(data ?? []) as Group[]}
-          loading={loading} empty="No product groups synced yet." />
+          loading={loading} empty="No product groups synced yet." pageSize={pageSize} onPageSize={setPageSize} />
       )}
     </Card>
   );
@@ -622,8 +631,9 @@ function NotificationsPage() {
 
 function SyncLogsPage() {
   const [tab, setTab] = useState<"runs" | "errors">("runs");
+  const [pageSize, setPageSize] = usePreference<number>("pagesize.synclogs", 25);
   const { data, error, loading, reload } = useLoad(
-    () => api<Array<Record<string, unknown>>>(tab === "runs" ? "/sync/runs?limit=100" : "/errors?limit=100"), [tab],
+    () => api<Array<Record<string, unknown>>>(`${tab === "runs" ? "/sync/runs" : "/errors"}?limit=${apiPageSize(pageSize)}`), [tab, pageSize],
   );
   type LogRow = Record<string, unknown> & { id?: number };
   const columns: ColumnDef<LogRow>[] = tab === "runs"
@@ -652,7 +662,8 @@ function SyncLogsPage() {
     </div>}>
       {error ? <ErrorBox message={error} /> : (
         <DataTable tableId={`synclogs-${tab}`} columns={columns} loading={loading}
-          rows={(data ?? []) as LogRow[]} empty={`No ${tab === "runs" ? "sync runs" : "API errors"} recorded.`} />
+          rows={(data ?? []) as LogRow[]} empty={`No ${tab === "runs" ? "sync runs" : "API errors"} recorded.`}
+          pageSize={pageSize} onPageSize={setPageSize} />
       )}
     </Card>
   );
