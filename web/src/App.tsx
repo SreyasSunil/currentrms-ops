@@ -13,6 +13,7 @@ import { useDebounced, announce } from "./hooks";
 import { DataTable } from "./DataTable";
 import DateRange from "./DateRange";
 import MultiSelect from "./MultiSelect";
+import Toggle from "./Toggle";
 import type { Opportunity, Page, Notification, Meta, ColumnDef } from "./types";
 import { date, money, ago, isMoneyVisible, setMoneyVisible } from "./types";
 import {
@@ -65,7 +66,7 @@ function opportunityColumns(user?: AuthUser): ColumnDef<Opportunity>[] {
     { key: "subject", label: "Subject" },
     { key: "member_name", label: "Customer" },
     { key: "state_name", label: "Stage", render: (r) => <span className="chip">{r.state_name ?? "Unknown"}</span> },
-    { key: "status_name", label: "Work Order status", render: (r) => <span className="status-cell"><StatusDot status={r.status} />{r.status_name ?? "—"}</span> },
+    { key: "status_name", label: "Work Order status", optional: true, render: (r) => <span className="status-cell"><StatusDot status={r.status} />{r.status_name ?? "—"}</span> },
     { key: "starts_at", label: "Starts", render: (r) => date(r.starts_at) },
     { key: "ends_at", label: "Ends", render: (r) => date(r.ends_at) },
     ...(isAdmin ? [{ key: "charge_total", label: "Value", render: (r: Opportunity) => money(r.charge_total, r.currency ?? "AED") } as ColumnDef<Opportunity>] : []),
@@ -184,14 +185,31 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
             </ResponsiveContainer>
           ) : <Empty text="No data to chart" />}
         </Card>
-        <Card title="Opportunities by status">
-          {data.charts.byStatus.length ? (
-            <ResponsiveContainer width="100%" height={240}>
-              <PieChart><Pie data={data.charts.byStatus} dataKey="count" nameKey="name" outerRadius={80} label>
-                {data.charts.byStatus.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-              </Pie><Tooltip /><Legend /></PieChart>
-            </ResponsiveContainer>
-          ) : <Empty text="No data to chart" />}
+        <Card title="Jobs by delivery country"
+          sub={data.charts.byCountry.length ? "Where your jobs are happening" : undefined}>
+          {data.charts.byCountry.length ? (
+            <div className="country-chart">
+              <ResponsiveContainer width="100%" height={240}>
+                <PieChart>
+                  <Pie data={data.charts.byCountry} dataKey="count" nameKey="name"
+                    innerRadius={55} outerRadius={90} label>
+                    {data.charts.byCountry.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
+                  </Pie>
+                  <Tooltip formatter={(v) => [`${v} jobs`, "Jobs"]} />
+                  <Legend />
+                </PieChart>
+              </ResponsiveContainer>
+              <ul className="country-list">
+                {data.charts.byCountry.slice(0, 6).map((c, i) => (
+                  <li key={c.name}>
+                    <span className="dot" style={{ background: COLORS[i % COLORS.length] }} />
+                    <span>{c.name}</span>
+                    <strong>{c.count} jobs</strong>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : <Empty text="No country data" />}
         </Card>
       </div>
       <Card title="Jobs by month" actions={<button className="btn small" onClick={() => go("Opportunities")}>View all</button>}>
@@ -219,7 +237,7 @@ interface DashboardData {
   };
   charts: {
     byState: Array<{ name: string; count: number }>;
-    byStatus: Array<{ name: string; count: number }>;
+    byCountry: Array<{ name: string; count: number }>;
     byMonth: Array<{ name: string; count: number }>;
   };
   upcoming: Opportunity[];
@@ -334,8 +352,9 @@ function UpcomingPage({ user }: { user?: AuthUser }) {
   return (
     <Card title="Upcoming jobs" sub={data ? `Window: ${data.range.from ?? "∞"} → ${data.range.to ?? "∞"}` : undefined}
       actions={<div className="toolbar">
-        <label className="check-label"><input type="checkbox" checked={includeQuotations}
-          onChange={(e) => { setIncludeQuotations(e.target.checked); setPage(1); }} /> Include quotations</label>
+        <Toggle checked={includeQuotations} label="Include quotations"
+          description="Show Quotation jobs alongside Work Orders"
+          onChange={(v) => { setIncludeQuotations(v); setPage(1); }} />
         <select value={scope} onChange={(e) => { setScope(e.target.value); setPage(1); }}>
           <option value="today">Today</option><option value="tomorrow">Tomorrow</option>
           <option value="next_7_days">Next 7 days</option><option value="next_30_days">Next 30 days</option>

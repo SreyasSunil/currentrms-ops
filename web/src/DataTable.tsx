@@ -4,6 +4,7 @@ import { SkeletonTable } from "./Skeleton";
 
 type SortDir = "asc" | "desc" | null;
 interface TableState {
+  sig: string;
   order: string[];
   visible: Record<string, boolean>;
   sortKey: string | null;
@@ -33,7 +34,9 @@ export function DataTable<T extends { id?: number }>({
   dense?: boolean;
 }) {
   const storageKey = `currentrms.table.${tableId}`;
+  const signature = useMemo(() => columns.map((c) => `${c.key}:${c.optional ? 1 : 0}`).join("|"), [columns]);
   const defaults = useMemo<TableState>(() => ({
+    sig: signature,
     order: columns.map((c) => c.key),
     visible: Object.fromEntries(columns.map((c) => [c.key, !c.optional])),
     sortKey: null,
@@ -45,12 +48,14 @@ export function DataTable<T extends { id?: number }>({
       const raw = localStorage.getItem(storageKey);
       if (!raw) return defaults;
       const saved = JSON.parse(raw) as Partial<TableState>;
+      if (saved.sig !== signature) return defaults;
       return {
         order: [...(saved.order ?? []).filter((k) => defaults.order.includes(k)),
           ...defaults.order.filter((k) => !(saved.order ?? []).includes(k))],
         visible: { ...defaults.visible, ...(saved.visible ?? {}) },
         sortKey: saved.sortKey && defaults.order.includes(saved.sortKey) ? saved.sortKey : null,
         sortDir: saved.sortDir ?? null,
+        sig: signature,
       };
     } catch { return defaults; }
   });

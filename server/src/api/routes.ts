@@ -308,13 +308,13 @@ export function createApiRouter(): Router {
     const totalValue = active.reduce((s, r) => s + (Number(r.charge_total) || 0), 0);
 
     const byState: Record<string, number> = {};
-    const byStatus: Record<string, number> = {};
+    const byCountry: Record<string, number> = {};
     const byMonth: Record<string, number> = {};
     for (const r of rows) {
       const s = String(r.state_name ?? `State ${r.state ?? "?"}`);
       byState[s] = (byState[s] ?? 0) + 1;
-      const st = String(r.status_name ?? `Status ${r.status ?? "?"}`);
-      byStatus[st] = (byStatus[st] ?? 0) + 1;
+      const country = String(r.delivery_country ?? "").trim();
+      if (country) byCountry[country] = (byCountry[country] ?? 0) + 1;
       const d = parseInstant(r.starts_at);
       if (d) {
         const k = bucketKey(d, "month", tz());
@@ -346,7 +346,7 @@ export function createApiRouter(): Router {
       },
       charts: {
         byState: Object.entries(byState).map(([name, count]) => ({ name, count })),
-        byStatus: Object.entries(byStatus).map(([name, count]) => ({ name, count })),
+        byCountry: Object.entries(byCountry).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })),
         byMonth: Object.entries(byMonth).sort().map(([name, count]) => ({ name, count })),
       },
       upcoming: pageOf(filterRows(upcoming, req), req).items.slice(0, 8),
