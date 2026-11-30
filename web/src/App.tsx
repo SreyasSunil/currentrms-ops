@@ -15,7 +15,7 @@ import DateRange from "./DateRange";
 import MultiSelect from "./MultiSelect";
 import Toggle from "./Toggle";
 import type { Opportunity, Page, Notification, Meta, ColumnDef } from "./types";
-import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible, setDisplayTimeZone } from "./types";
+import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible } from "./types";
 import {
   SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
   SkeletonTable, SkeletonCard, SkeletonList, SkeletonControls, Spinner,
@@ -719,13 +719,6 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
   );
 
   const [moneyOn, setMoneyOn] = useState(() => isMoneyVisible());
-  const [, forceZoneRender] = useState(0);
-  useEffect(() => {
-    api<Meta>("/meta").then((m) => {
-      setDisplayTimeZone(m.timeZone);
-      forceZoneRender((n) => n + 1);
-    }).catch(() => undefined);
-  }, []);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;

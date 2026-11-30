@@ -14,6 +14,8 @@ import "./widgets.css";
 import "./skeleton-ui.css";
 
 const clerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
+// Dates are now raw (no timezone conversion); drop the old preference.
+localStorage.removeItem("currentrms.timeZone");
 
 /**
  * /local-login deliberately does NOT mount Clerk. Other devices use this

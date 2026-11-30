@@ -1,49 +1,33 @@
 /**
- * Display-timezone helpers.
+ * Raw date helpers — NO timezone conversion.
  *
- * Current RMS stores instants as UTC ISO strings but users read dates in
- * their document timezone (DD/MM/YYYY HH:MM). Every day/night boundary and
- * every label must be computed in that same zone, never from the UTC string.
+ * Current RMS timestamps are kept exactly as received (UTC ISO strings).
+ * Calendar-day keys use the date part of that raw string, and display uses
+ * the same raw values formatted DD/MM/YYYY HH:MM. Nothing is shifted to a
+ * local timezone; calculations stay faithful to the source data.
  */
-import { calendarDay, parseInstant } from "./duration.js";
-
-/** Calendar day key (YYYY-MM-DD) for an instant in the operating timezone. */
-export function dayKey(value: unknown, timeZone: string): string | null {
-  const date = parseInstant(value);
-  return date ? calendarDay(date, timeZone) : null;
+/** Calendar day key (YYYY-MM-DD) taken directly from the raw instant. */
+export function dayKey(value: unknown): string | null {
+  if (typeof value !== "string" || !value) return null;
+  const match = value.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : null;
 }
 
-/** True when an instant's local calendar day is inside [from, to]. */
-export function inDayRange(value: unknown, from: string | null, to: string | null, timeZone: string): boolean {
+/** True when a raw instant's own calendar day is inside [from, to]. */
+export function inDayRange(value: unknown, from: string | null, to: string | null): boolean {
   if (!from && !to) return true;
-  const day = dayKey(value, timeZone);
+  const day = dayKey(value);
   if (!day) return false;
   if (from && day < from) return false;
   if (to && day > to) return false;
   return true;
 }
 
-/** Local "today" as YYYY-MM-DD in the operating timezone. */
-export function todayKey(timeZone: string, now = new Date()): string {
-  return calendarDay(now, timeZone);
-}
-
-/** Local day N days back from today. */
-export function daysBackKey(days: number, timeZone: string, now = new Date()): string {
-  const d = new Date(now.getTime());
-  d.setUTCDate(d.getUTCDate() - days);
-  return calendarDay(d, timeZone);
-}
-
-/** DD/MM/YYYY HH:MM in the operating timezone, matching Current RMS display. */
-export function displayDateTime(value: unknown, timeZone: string): string {
-  const date = parseInstant(value);
-  if (!date) return "—";
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone, day: "2-digit", month: "2-digit", year: "numeric",
-    hour: "2-digit", minute: "2-digit", hour12: false,
-  }).formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  const hour = get("hour") === "24" ? "00" : get("hour");
-  return `${get("day")}/${get("month")}/${get("year")} ${hour}:${get("minute")}`;
+/** DD/MM/YYYY HH:MM from the raw instant, with no timezone shift. */
+export function displayDateTime(value: unknown): string {
+  if (typeof value !== "string" || !value) return "—";
+  const match = value.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  if (!match) return value;
+  const [, y, m, d, hh, mm] = match;
+  return `${d}/${m}/${y} ${hh}:${mm}`;
 }
