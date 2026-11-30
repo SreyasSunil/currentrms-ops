@@ -11,6 +11,8 @@ import Drawer from "./Drawer";
 import Lightbox from "./Lightbox";
 import { useDebounced, announce } from "./hooks";
 import { DataTable } from "./DataTable";
+import DateRange from "./DateRange";
+import MultiSelect from "./MultiSelect";
 import type { Opportunity, Page, Notification, Meta, ColumnDef } from "./types";
 import { date, money, ago, isMoneyVisible, setMoneyVisible } from "./types";
 import {
@@ -152,11 +154,8 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
             <option value="custom">Custom range…</option>
           </select>
           {scope === "custom" && (
-            <div className="toolbar">
-              <input type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-              <span className="muted">to</span>
-              <input type="date" value={to} onChange={(e) => setTo(e.target.value)} />
-            </div>
+            <DateRange value={{ from, to }} compact
+              onChange={(r) => { setFrom(r.from); setTo(r.to); }} />
           )}
           <span className="muted timeframe-range">
             {data.range.from ?? "∞"} → {data.range.to ?? "∞"}
@@ -299,8 +298,8 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
             <option value="">All owners</option>
             {(options?.owners ?? []).map((o) => <option key={o.id} value={o.id}>{o.name} ({o.count})</option>)}
           </select></label>
-          <label>Starts from<input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} /></label>
-          <label>To<input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} /></label>
+          <DateRange value={{ from, to }} compact
+            onChange={(r) => { setFrom(r.from); setTo(r.to); setPage(1); }} />
           <button className="btn small" onClick={clear}>Clear all</button>
         </div>
       )}
@@ -353,8 +352,9 @@ function UpcomingPage({ user }: { user?: AuthUser }) {
 
 interface ProductJob {
   id: number; number: string | null; subject: string | null;
-  starts_at: string | null; state_name: string | null; status_name: string | null;
-  delivery_country: string | null; quantity: number | null;
+  starts_at: string | null; ends_at: string | null; state_name: string | null;
+  status_name: string | null; owner_name: string | null; project_name: string | null;
+  member_name: string | null; delivery_country: string | null; quantity: number | null;
 }
 interface ProductGroupOption { id: number; name: string; product_count: number }
 
@@ -458,6 +458,12 @@ function ProductsPage({ user }: { user?: AuthUser }) {
     { key: "state_name", label: "Stage" },
     { key: "delivery_country", label: "Delivery country" },
     { key: "quantity", label: "Qty" },
+    ...(isAdmin ? [{ key: "id", label: "Opportunity ID", optional: true } as ColumnDef<ProductJob>] : []),
+    { key: "status_name", label: "Status", optional: true },
+    { key: "ends_at", label: "Ends", optional: true, render: (j) => date(j.ends_at) },
+    { key: "owner_name", label: "Owner", optional: true },
+    { key: "project_name", label: "Project", optional: true },
+    { key: "member_name", label: "Customer", optional: true },
   ];
   return (
     <Card title="Product monitoring"
@@ -488,12 +494,16 @@ function ProductsPage({ user }: { user?: AuthUser }) {
             <option value="">All products</option><option value="used">Used in jobs</option>
             <option value="unused">Never used</option>
           </select></label>
-          <label className="filter-wide">Find in name, barcode, description or tags
-            <input value={q} onChange={(e) => setQ(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") { setPage(1); setSearch(q); } }}
-              placeholder="e.g. projector, 12345, cable" />
-            <button className="btn small" onClick={() => { setPage(1); setSearch(q); }}>Apply</button>
-          </label>
+          <div className="filter-search">
+            <label htmlFor="product-text-search">Find in name, barcode, description or tags</label>
+            <div className="input-with-action">
+              <input id="product-text-search" type="search" value={q}
+                onChange={(e) => setQ(e.target.value)}
+                onKeyDown={(e) => { if (e.key === "Enter") { setPage(1); setSearch(q); } }}
+                placeholder="e.g. projector, 12345, cable" />
+              <button className="btn small" onClick={() => { setPage(1); setSearch(q); }}>Apply</button>
+            </div>
+          </div>
           <label>Rows<select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
             <option value={10}>10</option><option value={25}>25</option>
             <option value={50}>50</option><option value={100}>100</option>
@@ -516,27 +526,17 @@ function ProductsPage({ user }: { user?: AuthUser }) {
         wide
       >
         <div className="drawer-filter-bar">
-          <label>Usage from<input type="date" value={jobsFrom}
-            onChange={(e) => { const v = e.target.value; setJobsFrom(v); if (openProduct) void loadJobs(openProduct, v, jobsTo); }} /></label>
-          <label>Usage to<input type="date" value={jobsTo}
-            onChange={(e) => { const v = e.target.value; setJobsTo(v); if (openProduct) void loadJobs(openProduct, jobsFrom, v); }} /></label>
-          <label>Delivery countries
-            <select multiple value={jobsCountries} size={Math.min(4, Math.max(2, availableCountries.length))}
-              onChange={(e) => {
-                const chosen = [...e.target.selectedOptions].map((o: HTMLOptionElement) => o.value);
-                setJobsCountries(chosen);
-                if (openProduct) void loadJobs(openProduct, jobsFrom, jobsTo, chosen);
-              }}>
-              {availableCountries.map((c) => <option key={c} value={c}>{c}</option>)}
-            </select>
-          </label>
-          <button className="btn small" disabled={!jobsFrom && !jobsTo && !jobsCountries.length}
-            onClick={() => {
-              setJobsFrom(""); setJobsTo(""); setJobsCountries([]);
-              if (openProduct) void loadJobs(openProduct, "", "", []);
-            }}>
-            Clear filters
-          </button>
+          <DateRange value={{ from: jobsFrom, to: jobsTo }} compact
+            onChange={(r) => {
+              setJobsFrom(r.from); setJobsTo(r.to);
+              if (openProduct) void loadJobs(openProduct, r.from, r.to, jobsCountries);
+            }} />
+          <MultiSelect label="Delivery countries" options={availableCountries}
+            selected={jobsCountries}
+            onChange={(chosen) => {
+              setJobsCountries(chosen);
+              if (openProduct) void loadJobs(openProduct, jobsFrom, jobsTo, chosen);
+            }} />
           <span className="muted">{productJobs?.length ?? 0} jobs</span>
         </div>
         {jobsLoading ? <SkeletonList rows={3} /> : (

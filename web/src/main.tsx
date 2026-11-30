@@ -9,6 +9,7 @@ import "./polish.css";
 import "./groups.css";
 import "./uifix.css";
 import "./table-ui.css";
+import "./controls.css";
 
 const clerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
 

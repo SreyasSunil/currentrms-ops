@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, post, put, del, type AuthUser } from "./api";
 import { Busy, SkeletonList, SkeletonText } from "./Skeleton";
 import Drawer from "./Drawer";
+import DateRange from "./DateRange";
 import ProductGroupsView from "./ProductGroupsView";
 
 // ---------------------------------------------------------------------------
@@ -263,8 +264,8 @@ function RuleResults({ rule, onClose, user }: {
                   <option value="this_year">This year</option><option value="custom">Custom range…</option>
                 </select>
                 {scope === "custom" && <>
-                  <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} />
-                  <input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} />
+                  <DateRange value={{ from, to }} compact
+                    onChange={(r) => { setFrom(r.from); setTo(r.to); setPage(1); }} />
                 </>}
                 <button className="btn small" onClick={() => {
                   setScope(ruleScope); setFrom(rule.dateFrom ?? ""); setTo(rule.dateTo ?? ""); setPage(1);
@@ -401,8 +402,10 @@ function FriendlyBuilder({ groups, onCreated }: { groups: ProductGroup[]; onCrea
         </label>
         {scope === "custom" && (
           <div className="range">
-            <label className="field">From<input type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label>
-            <label className="field">To<input type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label>
+            <div className="builder-range">
+              <span className="field-label">Rule window</span>
+              <DateRange value={{ from, to }} onChange={(r) => { setFrom(r.from); setTo(r.to); }} />
+            </div>
           </div>
         )}
       </div>
@@ -436,8 +439,8 @@ function FriendlyBuilder({ groups, onCreated }: { groups: ProductGroup[]; onCrea
                 </select>
                 {c.scope === "custom" && (
                   <div className="range">
-                    <input type="date" value={c.from ?? ""} onChange={(e) => update(i, { from: e.target.value })} />
-                    <input type="date" value={c.to ?? ""} onChange={(e) => update(i, { to: e.target.value })} />
+                    <DateRange value={{ from: c.from ?? "", to: c.to ?? "" }} compact
+                      onChange={(r) => update(i, { from: r.from, to: r.to })} />
                   </div>
                 )}
               </>

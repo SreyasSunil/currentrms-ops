@@ -94,7 +94,9 @@ export function DataTable<T extends { id?: number }>({
 
   const shown = state.order
     .map((key) => columns.find((c) => c.key === key))
-    .filter((c): c is ColumnDef<T> => Boolean(c) && state.visible[c!.key] !== false);
+    .filter((c): c is ColumnDef<T> => Boolean(c) && (
+      c!.optional ? state.visible[c!.key] === true : state.visible[c!.key] !== false
+    ));
 
   function goTo(next: number) {
     if (onPage) onPage(next);
@@ -123,7 +125,7 @@ export function DataTable<T extends { id?: number }>({
                     return (
                       <div className="picker-row" key={key}>
                         <input id={`col-${tableId}-${key}`} type="checkbox"
-                          checked={state.visible[key] !== false}
+                          checked={col.optional ? state.visible[key] === true : state.visible[key] !== false}
                           onChange={(e) => setState((s) => ({
                             ...s, visible: { ...s.visible, [key]: e.target.checked },
                           }))} />

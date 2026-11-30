@@ -490,7 +490,8 @@ export function createApiRouter(): Router {
     const countries = typeof req.query.country === "string" ? [req.query.country]
       : Array.isArray(req.query.country) ? req.query.country.map(String) : [];
     let rows = all<Record<string, unknown>>(
-      `SELECT o.id, o.number, o.subject, o.starts_at, o.state_name, o.status_name,
+      `SELECT o.id, o.number, o.subject, o.starts_at, o.ends_at,
+              o.state_name, o.status_name, o.owner_name, o.project_name, o.member_name,
               json_extract(vm.primary_address, '$.country_name') delivery_country,
               SUM(i.quantity) quantity
          FROM opportunity_items i
