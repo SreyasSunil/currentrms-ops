@@ -68,7 +68,7 @@ function opportunityColumns(user?: AuthUser): ColumnDef<Opportunity>[] {
     { key: "status_name", label: "Work Order status", render: (r) => <span className="status-cell"><StatusDot status={r.status} />{r.status_name ?? "—"}</span> },
     { key: "starts_at", label: "Starts", render: (r) => date(r.starts_at) },
     { key: "ends_at", label: "Ends", render: (r) => date(r.ends_at) },
-    { key: "charge_total", label: "Value", render: (r) => money(r.charge_total, r.currency ?? "AED") },
+    ...(isAdmin ? [{ key: "charge_total", label: "Value", render: (r: Opportunity) => money(r.charge_total, r.currency ?? "AED") } as ColumnDef<Opportunity>] : []),
     { key: "delivery_country", label: "Delivery country", optional: true, render: (r) => r.delivery_country ?? "—" },
     { key: "venue", label: "Venue details", optional: true, render: (r) => r.venue ?? r.venue_name ?? "—" },
     { key: "setup_starts_at", label: "Setup start date", optional: true, render: (r) => date(r.setup_starts_at) },
@@ -129,7 +129,7 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
     { label: "Active", value: k.activeOpportunities, tone: "green" },
     { label: "Work Orders", value: k.workOrders, tone: "purple" },
     { label: "Upcoming jobs", value: k.upcomingCount, tone: "amber" },
-    { label: "Active value", value: money(k.totalActiveValue), tone: "teal" },
+    ...(isAdmin ? [{ label: "Active value", value: money(k.totalActiveValue), tone: "teal" }] : []),
   ];
   const upcomingColumns: ColumnDef<Opportunity>[] = [
     { key: "number", label: "Opportunity number", render: (r) => r.number ? <code>{r.number}</code> : (isAdmin ? <code>#{r.id}</code> : "—") },
@@ -439,8 +439,8 @@ function ProductsPage({ user }: { user?: AuthUser }) {
       render: (r) => String(r.stock_method_name ?? (r.stock_method != null ? `Code ${r.stock_method}` : "—")) },
     { key: "stock_type_name", label: "Stock type", optional: true,
       render: (r) => String(r.stock_type_name ?? (r.allowed_stock_type != null ? `Code ${r.allowed_stock_type}` : "—")) },
-    { key: "replacement_charge", label: "Replacement charge", optional: true,
-      render: (r) => money(r.replacement_charge as number | null) },
+    ...(isAdmin ? [{ key: "replacement_charge", label: "Replacement charge", optional: true,
+      render: (r: Record<string, unknown>) => money(r.replacement_charge as number | null) } as ColumnDef<ProductRow>] : []),
     { key: "weight", label: "Weight", optional: true },
     { key: "active", label: "Active", optional: true, render: (r) => r.active ? "Yes" : "No" },
     ...(isAdmin ? [{ key: "id", label: "Product ID", optional: true } as ColumnDef<ProductRow>] : []),

@@ -126,9 +126,10 @@ are excluded so the schedule view stays actionable.
 - **Viewers** see only jobs in **Order** state (Work Orders). The super admin
   can switch on *Include quotations as well* to widen this.
 - **Admins** and the **super admin** see everything, including raw IDs.
-- Monetary values are **hidden by default**. The super admin can reveal them
-  for everyone with the Admin switch, and can also toggle their own view with
-  the **◉/◌ Values** button in the top bar.
+- Monetary values can be hidden globally by the super admin, or hidden just on
+  your screen with the **◉ Values** button in the top bar (super admin only).
+  For non-admins, all value columns and value KPIs are **not rendered at all** —
+  they are absent from the tables and from the Columns picker.
 
 Currency follows the delivery address: **AED** (UAE), **SAR** (Saudi Arabia),
 **BHD** (Bahrain), **QAR** (Qatar), plus OMR, KWD, JOD, EGP, INR and others.
