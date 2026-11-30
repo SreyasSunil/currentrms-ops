@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, post, put, del, type AuthUser } from "./api";
-import { Busy, SkeletonList, SkeletonText } from "./Skeleton";
+import { Busy, SkeletonList, SkeletonText, SkeletonDrawer } from "./Skeleton";
 import Drawer from "./Drawer";
 import DateRange from "./DateRange";
 import ProductGroupsView from "./ProductGroupsView";
@@ -273,7 +273,7 @@ function RuleResults({ rule, onClose, user }: {
               </div>
             )}
           </div>
-          {loading ? <SkeletonList rows={4} /> : error ? <p className="error-box">{error}</p> :
+          {loading ? <SkeletonDrawer rows={5} /> : error ? <p className="error-box">{error}</p> :
             data && data.results.length === 0 ? <p className="empty">No matches yet — run the rule first.</p> : (
               <>
                 <div className="result-list">

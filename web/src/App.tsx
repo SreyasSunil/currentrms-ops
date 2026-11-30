@@ -17,8 +17,8 @@ import Toggle from "./Toggle";
 import type { Opportunity, Page, Notification, Meta, ColumnDef } from "./types";
 import { date, money, ago, isMoneyVisible, setMoneyVisible } from "./types";
 import {
-  Skeleton, SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonTable,
-  SkeletonCard, SkeletonList, Spinner,
+  SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
+  SkeletonTable, SkeletonCard, SkeletonList, SkeletonControls, Spinner,
 } from "./Skeleton";
 
 const BASE_NAV = [
@@ -112,11 +112,11 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
   );
   if (loading) return (
     <div className="stack fade-in">
-      <SkeletonCard height={44}><Skeleton width="100%" height={16} /></SkeletonCard>
+      <SkeletonCard height={44}><SkeletonControls fields={3} /></SkeletonCard>
       <SkeletonMetrics />
       <div className="grid-2">
         <SkeletonCard title="Opportunities by state"><SkeletonChart /></SkeletonCard>
-        <SkeletonCard title="Opportunities by status"><SkeletonChart height={200} /></SkeletonCard>
+        <SkeletonCard title="Jobs by delivery country"><SkeletonDonut /></SkeletonCard>
       </div>
       <SkeletonCard title="Coming up next"><SkeletonTable rows={5} columns={5} /></SkeletonCard>
     </div>
@@ -558,7 +558,7 @@ function ProductsPage({ user }: { user?: AuthUser }) {
             }} />
           <span className="muted">{productJobs?.length ?? 0} jobs</span>
         </div>
-        {jobsLoading ? <SkeletonList rows={3} /> : (
+        {jobsLoading ? <SkeletonTable rows={4} columns={6} /> : (
           <>
             <DataTable tableId="product-jobs" columns={jobColumns}
               rows={productJobs ?? []} loading={jobsLoading} dense

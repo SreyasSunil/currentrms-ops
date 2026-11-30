@@ -11,6 +11,7 @@ import "./uifix.css";
 import "./table-ui.css";
 import "./controls.css";
 import "./widgets.css";
+import "./skeleton-ui.css";
 
 const clerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
 
