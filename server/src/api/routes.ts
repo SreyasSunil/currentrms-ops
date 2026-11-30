@@ -436,8 +436,11 @@ export function createApiRouter(): Router {
       if (stockType && String(r.allowed_stock_type) !== stockType) return false;
       if (usage === "used" && Number(r.times_used) === 0) return false;
       if (usage === "unused" && Number(r.times_used) > 0) return false;
-      if (search && !String(r.name ?? "").toLowerCase().includes(search) &&
-          !String(r.group_name ?? "").toLowerCase().includes(search)) return false;
+      if (search) {
+        const haystack = [r.name, r.barcode, r.description, r.tag_list, r.group_name]
+          .map((v) => String(v ?? "").toLowerCase()).join(" ");
+        if (!haystack.includes(search)) return false;
+      }
       if (customField && customValue && allowedFields.includes(customField) &&
           !String(r[customField] ?? "").toLowerCase().includes(customValue)) return false;
       return true;
@@ -484,7 +487,9 @@ export function createApiRouter(): Router {
     const allowed = new Set(allowedStates(req.user));
     const from = typeof req.query.from === "string" ? req.query.from : null;
     const to = typeof req.query.to === "string" ? req.query.to : null;
-    const jobs = all<Record<string, unknown>>(
+    const countries = typeof req.query.country === "string" ? [req.query.country]
+      : Array.isArray(req.query.country) ? req.query.country.map(String) : [];
+    let rows = all<Record<string, unknown>>(
       `SELECT o.id, o.number, o.subject, o.starts_at, o.state_name, o.status_name,
               json_extract(vm.primary_address, '$.country_name') delivery_country,
               SUM(i.quantity) quantity
@@ -497,9 +502,10 @@ export function createApiRouter(): Router {
         GROUP BY o.id ORDER BY o.starts_at DESC LIMIT 500`,
       [Number(req.params.id), from, from, to, to],
     );
+    if (countries.length) rows = rows.filter((r) => countries.includes(String(r.delivery_country ?? "")));
     const scoped = !isSuperAdmin(req.user)
-      ? jobs.filter((j) => allowed.has(Number(get<{ state: number }>("SELECT state FROM opportunities WHERE id = ?", [j.id])?.state)))
-      : jobs;
+      ? rows.filter((j) => allowed.has(Number(get<{ state: number }>("SELECT state FROM opportunities WHERE id = ?", [j.id])?.state)))
+      : rows;
     res.json(scoped);
   });
 

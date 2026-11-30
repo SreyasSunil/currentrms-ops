@@ -1,16 +1,26 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColumnDef, Pagination } from "./types";
 import { SkeletonTable } from "./Skeleton";
 
 type SortDir = "asc" | "desc" | null;
+interface TableState {
+  order: string[];
+  visible: Record<string, boolean>;
+  sortKey: string | null;
+  sortDir: SortDir;
+}
 
 /**
- * Table with per-user column visibility and click-to-sort headers.
- * Column choices are stored in localStorage per table, so each person keeps
- * their own view. Clicking a header cycles ascending → descending → unsorted.
+ * The single table component used everywhere in the app.
+ *
+ * Per table (identified by `tableId`) it persists the user's column order,
+ * visibility and sort in localStorage. Headers sort; the Columns menu can
+ * hide columns and move them up/down. Skeleton and pagination states are
+ * built in so every table behaves identically.
  */
 export function DataTable<T extends { id?: number }>({
-  tableId, columns, rows, pagination, onPage, empty, showPicker = true, loading = false,
+  tableId, columns, rows, pagination, onPage, empty,
+  showPicker = true, loading = false, dense = false,
 }: {
   tableId: string;
   columns: ColumnDef<T>[];
@@ -20,98 +30,132 @@ export function DataTable<T extends { id?: number }>({
   empty?: string;
   showPicker?: boolean;
   loading?: boolean;
+  dense?: boolean;
 }) {
-  const storageKey = `currentrms.columns.${tableId}`;
-  const defaults = useMemo(() => {
-    const initial: Record<string, boolean> = {};
-    for (const c of columns) initial[c.key] = !c.optional;
-    return initial;
-  }, [columns]);
+  const storageKey = `currentrms.table.${tableId}`;
+  const defaults = useMemo<TableState>(() => ({
+    order: columns.map((c) => c.key),
+    visible: Object.fromEntries(columns.map((c) => [c.key, !c.optional])),
+    sortKey: null,
+    sortDir: null,
+  }), [columns]);
 
-  const [visible, setVisible] = useState<Record<string, boolean>>(() => {
+  const [state, setState] = useState<TableState>(() => {
     try {
-      const saved = localStorage.getItem(storageKey);
-      return saved ? { ...defaults, ...JSON.parse(saved) } : defaults;
+      const raw = localStorage.getItem(storageKey);
+      if (!raw) return defaults;
+      const saved = JSON.parse(raw) as Partial<TableState>;
+      return {
+        order: [...(saved.order ?? []).filter((k) => defaults.order.includes(k)),
+          ...defaults.order.filter((k) => !(saved.order ?? []).includes(k))],
+        visible: { ...defaults.visible, ...(saved.visible ?? {}) },
+        sortKey: saved.sortKey && defaults.order.includes(saved.sortKey) ? saved.sortKey : null,
+        sortDir: saved.sortDir ?? null,
+      };
     } catch { return defaults; }
   });
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [sortKey, setSortKey] = useState<string | null>(null);
-  const [sortDir, setSortDir] = useState<SortDir>(null);
+  const [localPage, setLocalPage] = useState(1);
+  const page = pagination?.page ?? localPage;
+  const pages = pagination?.pages ?? 1;
 
   useEffect(() => {
-    setVisible((v) => {
-      const next = { ...defaults };
-      for (const key of Object.keys(v)) if (key in defaults) next[key] = v[key];
-      return next;
-    });
-  }, [defaults]);
-  useEffect(() => {
-    localStorage.setItem(storageKey, JSON.stringify(visible));
-  }, [visible, storageKey]);
+    try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch { /* storage disabled */ }
+  }, [state, storageKey]);
 
-  function cycleSort(key: string) {
-    if (sortKey !== key) { setSortKey(key); setSortDir("asc"); return; }
-    if (sortDir === "asc") { setSortDir("desc"); return; }
-    setSortKey(null); setSortDir(null);
-  }
+  const cycleSort = useCallback((key: string) => setState((s) => {
+    if (s.sortKey !== key) return { ...s, sortKey: key, sortDir: "asc" };
+    if (s.sortDir === "asc") return { ...s, sortDir: "desc" };
+    return { ...s, sortKey: null, sortDir: null };
+  }), []);
+
+  const move = useCallback((key: string, direction: -1 | 1) => setState((s) => {
+    const i = s.order.indexOf(key);
+    const j = i + direction;
+    if (i < 0 || j < 0 || j >= s.order.length) return s;
+    const order = [...s.order];
+    [order[i], order[j]] = [order[j], order[i]];
+    return { ...s, order };
+  }), []);
 
   const sorted = useMemo(() => {
-    if (!sortKey || !sortDir) return rows;
-    const val = (row: T) => row[sortKey as keyof T];
+    if (!state.sortKey || !state.sortDir) return rows;
+    const val = (row: T) => row[state.sortKey as keyof T];
     return [...rows].sort((a, b) => {
       const av = val(a), bv = val(b);
       if (av == null && bv == null) return 0;
       if (av == null) return 1;
       if (bv == null) return -1;
       const cmp = typeof av === "number" && typeof bv === "number"
-        ? av - bv
-        : String(av).localeCompare(String(bv));
-      return sortDir === "asc" ? cmp : -cmp;
+        ? av - bv : String(av).localeCompare(String(bv));
+      return state.sortDir === "asc" ? cmp : -cmp;
     });
-  }, [rows, sortKey, sortDir]);
+  }, [rows, state.sortKey, state.sortDir]);
 
-  const shown = columns.filter((c) => visible[c.key] !== false);
+  const shown = state.order
+    .map((key) => columns.find((c) => c.key === key))
+    .filter((c): c is ColumnDef<T> => Boolean(c) && state.visible[c!.key] !== false);
+
+  function goTo(next: number) {
+    if (onPage) onPage(next);
+    else setLocalPage(next);
+  }
 
   return (
     <>
       <div className="table-toolbar">
         <span className="muted">{rows.length} shown{pagination ? ` of ${pagination.total}` : ""}</span>
-        {showPicker && (
-          <div className="column-picker">
-            <button className="btn small" onClick={() => setPickerOpen((v) => !v)}>▦ Columns</button>
-            {pickerOpen && (
-              <div className="picker-menu">
-                <div className="picker-head">
-                  <strong>Visible columns</strong>
-                  <button className="btn small" onClick={() => setVisible(defaults)}>Reset</button>
+        <div className="table-toolbar-actions">
+          {showPicker && (
+            <div className="column-picker">
+              <button className="btn small" onClick={() => setPickerOpen((v) => !v)}
+                aria-expanded={pickerOpen}>▦ Columns</button>
+              {pickerOpen && (
+                <div className="picker-menu">
+                  <div className="picker-head">
+                    <strong>Columns</strong>
+                    <button className="btn small" onClick={() => setState(defaults)}>Reset</button>
+                  </div>
+                  <p className="picker-hint">Use ↑ ↓ to reorder columns.</p>
+                  {state.order.map((key) => {
+                    const col = columns.find((c) => c.key === key);
+                    if (!col) return null;
+                    return (
+                      <div className="picker-row" key={key}>
+                        <input id={`col-${tableId}-${key}`} type="checkbox"
+                          checked={state.visible[key] !== false}
+                          onChange={(e) => setState((s) => ({
+                            ...s, visible: { ...s.visible, [key]: e.target.checked },
+                          }))} />
+                        <label htmlFor={`col-${tableId}-${key}`}>{col.label}</label>
+                        <button className="btn tiny" aria-label={`Move ${col.label} left`}
+                          onClick={() => move(key, -1)}>↑</button>
+                        <button className="btn tiny" aria-label={`Move ${col.label} right`}
+                          onClick={() => move(key, 1)}>↓</button>
+                      </div>
+                    );
+                  })}
                 </div>
-                {columns.map((c) => (
-                  <label key={c.key}>
-                    <input type="checkbox" checked={visible[c.key] !== false}
-                      onChange={(e) => setVisible((v) => ({ ...v, [c.key]: e.target.checked }))} />
-                    {c.label}
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          )}
+        </div>
       </div>
       {loading ? (
-        <SkeletonTable rows={Math.min(8, pagination?.pageSize ?? 6)} columns={shown.length} />
+        <SkeletonTable rows={Math.min(8, pagination?.pageSize ?? 6)} columns={shown.length || 5} />
       ) : sorted.length === 0 ? (
         <div className="empty"><div className="empty-icon">◌</div><p>{empty ?? "No records to display."}</p></div>
       ) : (
         <div className="table-wrap">
-          <table>
+          <table className={dense ? "dense" : undefined}>
             <thead><tr>
               {shown.map((c) => (
-                <th key={c.key}>
+                <th key={c.key} scope="col">
                   <button className="sort-head" type="button" onClick={() => cycleSort(c.key)}
-                    title="Sort ascending / descending">
+                    aria-label={`Sort by ${c.label}`}>
                     {c.label}
                     <span className="sort-icon">
-                      {sortKey === c.key ? (sortDir === "asc" ? "▲" : "▼") : "↕"}
+                      {state.sortKey === c.key ? (state.sortDir === "asc" ? "▲" : "▼") : "↕"}
                     </span>
                   </button>
                 </th>
@@ -132,11 +176,11 @@ export function DataTable<T extends { id?: number }>({
           </table>
         </div>
       )}
-      {pagination && pagination.pages > 1 && onPage && (
+      {pages > 1 && (
         <div className="pager">
-          <button className="btn small" disabled={pagination.page <= 1} onClick={() => onPage(pagination.page - 1)}>‹ Prev</button>
-          <span>Page {pagination.page} of {pagination.pages}</span>
-          <button className="btn small" disabled={pagination.page >= pagination.pages} onClick={() => onPage(pagination.page + 1)}>Next ›</button>
+          <button className="btn small" disabled={page <= 1} onClick={() => goTo(page - 1)}>‹ Prev</button>
+          <span>Page {page} of {pages}</span>
+          <button className="btn small" disabled={page >= pages} onClick={() => goTo(page + 1)}>Next ›</button>
         </div>
       )}
     </>

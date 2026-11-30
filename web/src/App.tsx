@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
@@ -368,14 +368,13 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   const [stockType, setStockType] = useState("");
   const [usage, setUsage] = useState("");
   const [includeInactive, setIncludeInactive] = useState(false);
-  const [field, setField] = useState("");
-  const [fieldValue, setFieldValue] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [openProduct, setOpenProduct] = useState<number | null>(null);
   const [productJobs, setProductJobs] = useState<ProductJob[] | null>(null);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobsFrom, setJobsFrom] = useState("");
   const [jobsTo, setJobsTo] = useState("");
+  const [jobsCountries, setJobsCountries] = useState<string[]>([]);
   const [lightbox, setLightbox] = useState<{ id: number; name: string } | null>(null);
   const { data: groups } = useLoad(() => api<ProductGroupOption[]>("/product-groups"), []);
 
@@ -386,10 +385,9 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   if (stockType) qs.set("stockType", stockType);
   if (usage) qs.set("usage", usage);
   if (includeInactive) qs.set("includeInactive", "true");
-  if (field && fieldValue) { qs.set("field", field); qs.set("value", fieldValue); }
   const { data, error, loading, reload } = useLoad(
     () => api<Page<Record<string, unknown>>>(`/products?${qs}`),
-    [page, pageSize, search, group, stockMethod, stockType, usage, includeInactive, field, fieldValue],
+    [page, pageSize, search, group, stockMethod, stockType, usage, includeInactive],
   );
   const isAdmin = user?.role === "super_admin" || user?.role === "admin";
   type ProductRow = Record<string, unknown> & { id?: number };
@@ -397,16 +395,17 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   async function toggleJobs(id: number | undefined) {
     if (!id) return;
     if (openProduct === id) { setOpenProduct(null); setProductJobs(null); return; }
-    setOpenProduct(id); setProductJobs(null); setJobsFrom(""); setJobsTo(""); setJobsLoading(true);
+    setOpenProduct(id); setProductJobs(null); setJobsFrom(""); setJobsTo(""); setJobsCountries([]); setJobsLoading(true);
     try { setProductJobs(await api<ProductJob[]>(`/products/${id}/jobs`)); }
     catch { setProductJobs([]); }
     finally { setJobsLoading(false); }
   }
-  async function loadJobs(id: number, from = jobsFrom, to = jobsTo) {
+  async function loadJobs(id: number, from = jobsFrom, to = jobsTo, countries = jobsCountries) {
     setJobsLoading(true);
     const qs = new URLSearchParams();
     if (from) qs.set("from", from);
     if (to) qs.set("to", to);
+    for (const c of countries) qs.append("country", c);
     try { setProductJobs(await api<ProductJob[]>(`/products/${id}/jobs?${qs}`)); }
     catch { setProductJobs([]); }
     finally { setJobsLoading(false); }
@@ -414,7 +413,7 @@ function ProductsPage({ user }: { user?: AuthUser }) {
 
   function clear() {
     setQ(""); setSearch(""); setGroup(""); setStockMethod(""); setStockType("");
-    setUsage(""); setIncludeInactive(false); setField(""); setFieldValue(""); setPage(1);
+    setUsage(""); setIncludeInactive(false); setPage(1);
   }
 
   const columns: ColumnDef<ProductRow>[] = [
@@ -446,6 +445,20 @@ function ProductsPage({ user }: { user?: AuthUser }) {
     { key: "active", label: "Active", optional: true, render: (r) => r.active ? "Yes" : "No" },
     ...(isAdmin ? [{ key: "id", label: "Product ID", optional: true } as ColumnDef<ProductRow>] : []),
   ];
+  const availableCountries = useMemo(() => {
+    const set = new Set<string>();
+    for (const j of productJobs ?? []) if (j.delivery_country) set.add(j.delivery_country);
+    return [...set].sort();
+  }, [productJobs]);
+
+  const jobColumns: ColumnDef<ProductJob>[] = [
+    { key: "number", label: "Opportunity", render: (j) => <code>{j.number ?? `#${j.id}`}</code> },
+    { key: "subject", label: "Subject" },
+    { key: "starts_at", label: "Starts", render: (j) => date(j.starts_at) },
+    { key: "state_name", label: "Stage" },
+    { key: "delivery_country", label: "Delivery country" },
+    { key: "quantity", label: "Qty" },
+  ];
   return (
     <Card title="Product monitoring"
       sub="Know what equipment you own, how it is stocked, and which jobs use it — click a product to see those jobs"
@@ -475,12 +488,12 @@ function ProductsPage({ user }: { user?: AuthUser }) {
             <option value="">All products</option><option value="used">Used in jobs</option>
             <option value="unused">Never used</option>
           </select></label>
-          <label>Custom filter<select value={field} onChange={(e) => { setField(e.target.value); setPage(1); }}>
-            <option value="">None</option><option value="name">Name contains</option>
-            <option value="barcode">Barcode contains</option><option value="description">Description contains</option>
-          </select></label>
-          <label>Value<input value={fieldValue} onChange={(e) => { setFieldValue(e.target.value); setPage(1); }}
-            placeholder="Text to find" disabled={!field} /></label>
+          <label className="filter-wide">Find in name, barcode, description or tags
+            <input value={q} onChange={(e) => setQ(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter") { setPage(1); setSearch(q); } }}
+              placeholder="e.g. projector, 12345, cable" />
+            <button className="btn small" onClick={() => { setPage(1); setSearch(q); }}>Apply</button>
+          </label>
           <label>Rows<select value={pageSize} onChange={(e) => { setPageSize(Number(e.target.value)); setPage(1); }}>
             <option value={10}>10</option><option value={25}>25</option>
             <option value={50}>50</option><option value={100}>100</option>
@@ -507,28 +520,30 @@ function ProductsPage({ user }: { user?: AuthUser }) {
             onChange={(e) => { const v = e.target.value; setJobsFrom(v); if (openProduct) void loadJobs(openProduct, v, jobsTo); }} /></label>
           <label>Usage to<input type="date" value={jobsTo}
             onChange={(e) => { const v = e.target.value; setJobsTo(v); if (openProduct) void loadJobs(openProduct, jobsFrom, v); }} /></label>
-          <button className="btn small" disabled={!jobsFrom && !jobsTo}
-            onClick={() => { setJobsFrom(""); setJobsTo(""); if (openProduct) void loadJobs(openProduct, "", ""); }}>
-            Clear range
+          <label>Delivery countries
+            <select multiple value={jobsCountries} size={Math.min(4, Math.max(2, availableCountries.length))}
+              onChange={(e) => {
+                const chosen = [...e.target.selectedOptions].map((o: HTMLOptionElement) => o.value);
+                setJobsCountries(chosen);
+                if (openProduct) void loadJobs(openProduct, jobsFrom, jobsTo, chosen);
+              }}>
+              {availableCountries.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          <button className="btn small" disabled={!jobsFrom && !jobsTo && !jobsCountries.length}
+            onClick={() => {
+              setJobsFrom(""); setJobsTo(""); setJobsCountries([]);
+              if (openProduct) void loadJobs(openProduct, "", "", []);
+            }}>
+            Clear filters
           </button>
           <span className="muted">{productJobs?.length ?? 0} jobs</span>
         </div>
         {jobsLoading ? <SkeletonList rows={3} /> : (
           <>
-            <div className="table-wrap"><table><thead><tr>
-              <th>Opportunity</th><th>Subject</th><th>Starts</th><th>Stage</th><th>Status</th><th>Country</th><th>Qty</th>
-            </tr></thead><tbody>
-              {(productJobs ?? []).map((j) => <tr key={j.id}>
-                <td><code>{j.number ?? `#${j.id}`}</code></td>
-                <td>{j.subject ?? "—"}</td>
-                <td>{date(j.starts_at)}</td>
-                <td>{j.state_name ?? "—"}</td>
-                <td>{j.status_name ?? "—"}</td>
-                <td>{j.delivery_country ?? "—"}</td>
-                <td>{j.quantity ?? "—"}</td>
-              </tr>)}
-            </tbody></table></div>
-            {(productJobs ?? []).length === 0 && <p className="empty">No synced jobs use this product yet.</p>}
+            <DataTable tableId="product-jobs" columns={jobColumns}
+              rows={productJobs ?? []} loading={jobsLoading} dense
+              empty="No synced jobs use this product in the selected period." />
           </>
         )}
       </Drawer>

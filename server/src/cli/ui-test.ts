@@ -74,6 +74,21 @@ async function main() {
   const future = await call("/api/products/1868/jobs?from=2099-01-01", { token });
   check("future-only range returns no jobs", (future.body as unknown[]).length === 0);
 
+  // Multi-country drawer filter
+  const uae = await call("/api/products/1868/jobs?country=United%20Arab%20Emirates", { token });
+  const saudi = await call("/api/products/1868/jobs?country=Saudi%20Arabia", { token });
+  const both = await call("/api/products/1868/jobs?country=United%20Arab%20Emirates&country=Saudi%20Arabia", { token });
+  check("single country filter responds", uae.status === 200 && saudi.status === 200);
+  check("multi-country filter returns union",
+    (both.body as unknown[]).length >= Math.max((uae.body as unknown[]).length, (saudi.body as unknown[]).length));
+  const filteredCountries = (both.body as Array<{delivery_country:string}>).map((j) => j.delivery_country);
+  check("only selected countries returned",
+    filteredCountries.every((c) => ["United Arab Emirates", "Saudi Arabia"].includes(c)));
+
+  // Product text search across name/barcode/description/tags
+  const searched = await call("/api/products?q=projector&pageSize=100", { token });
+  check("single text search finds products by name", (searched.body as {items:Array<{name:string}>}).items.length > 0);
+
   // Results drawer page-size options including "Full"
   const full = await call("/api/rules/1/matches/detail?pageSize=100000", { token });
   check("results drawer supports Full page size", full.status === 200 &&
