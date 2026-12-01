@@ -525,3 +525,5 @@ tr.clickable:focus-visible { outline: 2px solid var(--blue); outline-offset: -2p
 .perm-chip.off { background: #f1f5f9; color: #475569; }
 [data-theme="dark"] .perm-chip.on { background: #451a03; border-color: #92400e; color: #fde68a; }
 [data-theme="dark"] .perm-chip.off { background: #1e293b; color: #94a3b8; }
+.sort-head.static { cursor: default; }
+.sort-head.static:hover { color: inherit; }

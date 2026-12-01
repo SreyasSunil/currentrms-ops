@@ -32,18 +32,20 @@ type PageName = (typeof BASE_NAV)[number] | "Admin";
 
 type SortDir = "asc" | "desc" | null;
 interface SortState { key: string | null; dir: SortDir }
+// Must match SORT_COLUMNS in server/src/api/routes.ts. A column whose field is
+// missing here silently sorted by start date instead (products have none, so
+// e.g. "Times used" didn't sort at all).
 const SORT_FIELDS = new Set([
-  "id", "number", "subject", "state", "status", "starts_at", "ends_at",
+  "id", "number", "subject", "state", "starts_at", "ends_at", "setup_starts_at",
   "charge_total", "member_name", "project_name", "crm_updated_at", "duration_minutes",
+  "owner_name", "delivery_country", "venue", "reference", "chargeable_days", "currency",
+  // product catalogue
+  "name", "barcode", "description", "active", "stock_method", "allowed_stock_type",
+  "group_name", "times_used", "recent_jobs", "last_used_at", "replacement_charge", "weight",
 ]);
+/** Display column → the field the server sorts by (identity when not listed). */
 const COLUMN_SORT: Record<string, string> = {
-  state_name: "state", status_name: "status", setup_starts_at: "starts_at",
-  delivery_country: "starts_at", venue: "starts_at", owner_name: "owned_by",
-  reference: "number", chargeable_days: "chargeable_days", currency: "number",
-  group_name: "name", times_used: "starts_at", recent_jobs: "starts_at",
-  last_used_at: "starts_at", barcode: "barcode", description: "description",
-  stock_method_name: "stock_method", stock_type_name: "allowed_stock_type",
-  active: "active", ends_at: "ends_at", starts_at: "starts_at",
+  state_name: "state", stock_method_name: "stock_method", stock_type_name: "allowed_stock_type",
 };
 function apiSort(key: string | null): string {
   if (!key) return "starts_at";
@@ -139,8 +141,11 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
   const qs = new URLSearchParams({ scope, pageSize: String(apiPageSize(pageSize)) });
   appendSort(qs, sort);
   if (scope === "custom" && from && to) { qs.set("from", from); qs.set("to", to); }
+  // Reload whenever the request itself changes. (A hand-kept dependency list
+  // missed pageSize here — Rows changed the dropdown but fetched nothing.)
+  const dashboardUrl = `/dashboard?${qs}`;
   const { data, error, loading, reload } = useLoad(
-    () => api<DashboardData>(`/dashboard?${qs}`), [scope, from, to, sort.key, sort.dir],
+    () => api<DashboardData>(dashboardUrl), [dashboardUrl],
   );
   if (loading && !data) return (
     <div className="stack fade-in">
@@ -192,7 +197,7 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
               onChange={(r) => { setFrom(r.from); setTo(r.to); }} />
           )}
           <span className="muted timeframe-range">
-            {dayLabel(data.range.from)} → {dayLabel(data.range.to)}
+            {!data.range.from && !data.range.to ? "All dates" : `${dayLabel(data.range.from)} → ${dayLabel(data.range.to)}`}
           </span>
           <button className="btn small" onClick={reload}>Refresh</button>
         </div>
@@ -400,9 +405,9 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
   qs.set("page", String(page));
   qs.set("pageSize", String(apiPageSize(pageSize)));
 
+  const listUrl = `${endpoint}?${qs}`;
   const { data, error, loading, reload } = useLoad(
-    () => api<Page<Opportunity>>(`${endpoint}?${qs}`),
-    [endpoint, page, pageSize, search, chosenState, country, owner, group, from, to, sort.key, sort.dir],
+    () => api<Page<Opportunity>>(listUrl), [listUrl],
   );
   /** Export: same filters and sort, every page. */
   const fetchAll = async () => {
@@ -482,9 +487,9 @@ function UpcomingPage({ user }: { user?: AuthUser }) {
   const qs = new URLSearchParams({ scope, page: String(page), pageSize: String(apiPageSize(pageSize)) });
   appendSort(qs, sort);
   if (includeQuotations) qs.set("includeQuotations", "true");
+  const upcomingUrl = `/upcoming?${qs}`;
   const { data, error, loading } = useLoad(
-    () => api<Page<Opportunity> & { range: { from: string | null; to: string | null } }>(`/upcoming?${qs}`),
-    [scope, page, pageSize, includeQuotations, sort.key, sort.dir],
+    () => api<Page<Opportunity> & { range: { from: string | null; to: string | null } }>(upcomingUrl), [upcomingUrl],
   );
   const fetchAll = async () => {
     const all = new URLSearchParams(qs);
@@ -555,9 +560,11 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   if (stockType) qs.set("stockType", stockType);
   if (usage) qs.set("usage", usage);
   if (includeInactive) qs.set("includeInactive", "true");
+  // The sort was missing from the old hand-kept dependency list, so clicking a
+  // column header on this page never re-fetched; depend on the URL instead.
+  const productsUrl = `/products?${qs}`;
   const { data, error, loading, reload } = useLoad(
-    () => api<Page<Record<string, unknown>>>(`/products?${qs}`),
-    [page, pageSize, search, group, stockMethod, stockType, usage, includeInactive],
+    () => api<Page<Record<string, unknown>>>(productsUrl), [productsUrl],
   );
   const isAdmin = user?.role === "super_admin" || user?.role === "admin";
   type ProductRow = Record<string, unknown> & { id?: number };
@@ -587,7 +594,7 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   }
 
   const columns: ColumnDef<ProductRow>[] = [
-    { key: "image", label: "Image", render: (r) => r.id && r.has_icon ? (
+    { key: "image", label: "Image", sortable: false, exportValue: () => null, render: (r) => r.id && r.has_icon ? (
       <button className="thumb-button" onClick={() => setLightbox({
         id: r.id as number, name: String(r.name ?? "Product"),
       })} title="Enlarge image">
@@ -845,17 +852,29 @@ function NotificationsPage({ user }: { user: AuthUser }) {
   );
 }
 
+/** 144219 → "2 min 24 s"; 743 → "743 ms". */
+function formatMs(ms: number | null): string {
+  if (ms == null) return "—";
+  if (ms < 1000) return `${ms} ms`;
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${(ms / 1000).toFixed(1)} s`;
+  const m = Math.floor(s / 60);
+  return m < 60 ? `${m} min ${s % 60} s` : `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
 function SyncLogsPage() {
   const [tab, setTab] = useState<"runs" | "errors">("runs");
   const [pageSize, setPageSize] = usePreference<number>("pagesize.synclogs", 25);
+  // Load the most recent 2000 and page in the browser. (Using Rows as the server
+  // limit meant there was never a second page, so older runs were unreachable.)
   const { data, error, loading, reload } = useLoad(
-    () => api<Array<Record<string, unknown>>>(`${tab === "runs" ? "/sync/runs" : "/errors"}?limit=${apiPageSize(pageSize)}`), [tab, pageSize],
+    () => api<Array<Record<string, unknown>>>(`${tab === "runs" ? "/sync/runs" : "/errors"}?limit=2000`), [tab],
   );
   type LogRow = Record<string, unknown> & { id?: number };
   const columns: ColumnDef<LogRow>[] = tab === "runs"
     ? [
         { key: "entity", label: "Entity" },
-        { key: "progress", label: "Progress", render: (r) => {
+        { key: "progress", label: "Progress", sortable: false, exportValue: (r) => progressOf(r as unknown as SyncStatusRun), render: (r) => {
           const pct = progressOf(r as unknown as SyncStatusRun);
           return <span className="inline-progress">
             <span className="inline-progress-bar"><span style={{ width: `${pct ?? 0}%` }} /></span>
@@ -865,12 +884,13 @@ function SyncLogsPage() {
         { key: "status", label: "Status", render: (r) => <span className={`chip ${String(r.status)}`}>{String(r.status ?? "—")}</span> },
         { key: "pages_fetched", label: "Pages" },
         { key: "records_seen", label: "Records" },
-        { key: "duration_ms", label: "Duration", render: (r) => r.duration_ms == null ? "—" : `${r.duration_ms}ms` },
+        { key: "duration_ms", label: "Duration", render: (r) => formatMs(r.duration_ms as number | null),
+          exportValue: (r) => r.duration_ms as number | null },
         { key: "started_at", label: "Started", render: (r) => dateTime(r.started_at as string | null) },
         { key: "error_message", label: "Error", optional: true },
       ]
     : [
-        { key: "occurred_at", label: "When", render: (r) => date(r.occurred_at as string | null) },
+        { key: "occurred_at", label: "When", render: (r) => dateTime(r.occurred_at as string | null) },
         { key: "entity", label: "Entity" },
         { key: "endpoint", label: "Endpoint" },
         { key: "status_code", label: "HTTP" },

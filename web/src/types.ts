@@ -87,6 +87,8 @@ export interface ColumnDef<T = Record<string, unknown>> {
   /** Default visibility. Optional columns start hidden. */
   optional?: boolean;
   render?: (row: T) => ReactNode;
+  /** false for columns with nothing meaningful to sort by (images, progress bars). */
+  sortable?: boolean;
   /** Plain value for CSV export; defaults to the raw field (dates formatted). */
   exportValue?: (row: T) => string | number | null;
 }

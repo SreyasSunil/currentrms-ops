@@ -37,13 +37,15 @@ import {
 
 const tz = () => resolveTimeZone(config.crm.timeZone);
 
-/** Safe scalar sort columns for the opportunities list. */
+/** Safe scalar sort columns (keep in sync with SORT_FIELDS in web/src/App.tsx). */
 const SORT_COLUMNS = new Set([
-  "id", "number", "subject", "state", "status", "starts_at", "ends_at",
+  "id", "number", "subject", "state", "status", "starts_at", "ends_at", "setup_starts_at",
   "charge_total", "member_name", "project_name", "crm_updated_at", "duration_minutes",
+  "owner_name", "delivery_country", "venue", "reference", "chargeable_days", "currency",
   // product catalogue columns
   "name", "barcode", "description", "active", "stock_method", "allowed_stock_type",
   "product_group_id", "replacement_charge", "weight", "tag_list", "times_used", "recent_jobs",
+  "last_used_at", "group_name",
 ]);
 
 interface ListQuery {

@@ -401,7 +401,8 @@ export default function RulesPage({ user }: { user: AuthUser }) {
   return (
     <div className="stack">
       <GlobalItemsCoverageNote />
-      <div className="card">
+      {/* Creating rules needs "Manage monitoring rules"; others only view results. */}
+      {canManage(user) && <div className="card">
         <div className="card-head"><h2>Ready-made checks</h2><span className="muted">One click — no setup needed</span></div>
         <div className="card-body">
           <div className="templates">
@@ -425,7 +426,7 @@ export default function RulesPage({ user }: { user: AuthUser }) {
           </div>
           {showBuilder && <FriendlyBuilder groups={groups ?? []} onCreated={reload} />}
         </div>
-      </div>
+      </div>}
 
       {message && <p className="note">{message}</p>}
 
@@ -462,10 +463,19 @@ export default function RulesPage({ user }: { user: AuthUser }) {
                         </button>
                       )}
                       <button className="btn small primary" onClick={() => setActiveRule(r)}>View results</button>
-                      <button className="btn small" onClick={async () => { await put(`/rules/${r.id}`, { ...r, active: !r.active }); reload(); }}>
-                        {r.active ? "Disable" : "Enable"}
-                      </button>
-                      <button className="btn small danger" onClick={async () => { await del(`/rules/${r.id}`); if (activeRule?.id === r.id) setActiveRule(null); reload(); }}>Delete</button>
+                      {canManage(user) && <>
+                        <button className="btn small" onClick={async () => {
+                          try { await put(`/rules/${r.id}`, { ...r, active: !r.active }); reload(); }
+                          catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+                        }}>
+                          {r.active ? "Disable" : "Enable"}
+                        </button>
+                        <button className="btn small danger" onClick={async () => {
+                          if (!window.confirm(`Delete the rule “${r.name}”? This can't be undone.`)) return;
+                          try { await del(`/rules/${r.id}`); if (activeRule?.id === r.id) setActiveRule(null); reload(); }
+                          catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+                        }}>Delete</button>
+                      </>}
                     </div>
                   </div>
                 ))}

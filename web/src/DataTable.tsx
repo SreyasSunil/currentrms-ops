@@ -136,14 +136,18 @@ export function DataTable<T extends { id?: number }>({
       c!.optional ? state.visible[c!.key] === true : state.visible[c!.key] !== false
     ));
 
-  const serverPage = pagination?.page ?? localPage;
   const serverPages = pagination?.pages ?? 1;
-  const clientPages = pageSize > 0 ? Math.ceil(sorted.length / pageSize) : 1;
-  const page = serverPage;
+  const clientPages = pageSize > 0 ? Math.max(1, Math.ceil(sorted.length / pageSize)) : 1;
+  // Client paging: never sit on a page that no longer exists (fewer rows after
+  // a refresh, a filter or a different tab), which showed an empty table.
+  const clientPage = Math.min(localPage, clientPages);
+  const page = pagination?.page ?? clientPage;
   const pages = pagination ? serverPages : clientPages;
   const visibleRows = pagination || pageSize === 0
     ? sorted
-    : sorted.slice((localPage - 1) * pageSize, localPage * pageSize);
+    : sorted.slice((clientPage - 1) * pageSize, clientPage * pageSize);
+  // A different table in the same slot (e.g. Sync logs Runs ↔ API errors) starts at page 1.
+  useEffect(() => { setLocalPage(1); }, [tableId]);
 
   const rowIds = visibleRows.map((r) => r.id).filter((id): id is number => id != null);
   const allSelected = rowIds.length > 0 && rowIds.every((id) => selected.has(id));
@@ -193,7 +197,9 @@ export function DataTable<T extends { id?: number }>({
     <>
       <div className="table-toolbar">
         <span className="muted">
-          {rows.length} shown{pagination ? ` of ${pagination.total}` : ""}
+          {/* Client-paged tables hold every row, so count what's on screen. */}
+          {visibleRows.length} shown
+          {pagination ? ` of ${pagination.total}` : visibleRows.length < sorted.length ? ` of ${sorted.length}` : ""}
           {selected.size > 0 && <> · <strong>{selected.size} selected</strong></>}
         </span>
         <div className="table-toolbar-actions">
@@ -265,15 +271,18 @@ export function DataTable<T extends { id?: number }>({
                 </th>
               )}
               {shown.map((c) => (
-                <th key={c.key} scope="col">
-                  <button className="sort-head" type="button" onClick={() => cycleSort(c.key)}
-                    aria-label={`Sort by ${c.label}`}>
-                    {c.label}
-                    <span className="sort-icon">
-                      {activeSortKey === c.key && activeSortDir
-                        ? (activeSortDir === "asc" ? "▲" : "▼") : "↕"}
-                    </span>
-                  </button>
+                <th key={c.key} scope="col"
+                  aria-sort={activeSortKey === c.key && activeSortDir ? (activeSortDir === "asc" ? "ascending" : "descending") : undefined}>
+                  {c.sortable === false ? <span className="sort-head static">{c.label}</span> : (
+                    <button className="sort-head" type="button" onClick={() => cycleSort(c.key)}
+                      aria-label={`Sort by ${c.label}`}>
+                      {c.label}
+                      <span className="sort-icon">
+                        {activeSortKey === c.key && activeSortDir
+                          ? (activeSortDir === "asc" ? "▲" : "▼") : "↕"}
+                      </span>
+                    </button>
+                  )}
                 </th>
               ))}
             </tr></thead>
