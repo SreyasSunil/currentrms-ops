@@ -15,7 +15,7 @@ import { all, get, run, getSetting, setSetting } from "../db/index.js";
 import { config, publicConfig } from "../config.js";
 import { runSync, getLastSuccessfulSync, isSyncRunning } from "../sync/engine.js";
 import type { SyncEntity } from "../crm/types.js";
-import { scopeRows, allowedStates, requireManager, isSuperAdmin, type User } from "../auth/index.js";
+import { scopeRows, allowedStates, allowedProductGroups, requireManager, isSuperAdmin, type User } from "../auth/index.js";
 import { resolveTimeZone, bucketKey, parseInstant, resolveDateScope } from "../domain/duration.js";
 import { inDayRange, dayKey } from "../domain/display.js";
 import { buildItemTree } from "../domain/itemTree.js";
@@ -145,7 +145,30 @@ const OPP_QUERY = `SELECT ${OPP_COLS} ${OPP_FROM}`;
 
 function allOpportunities(req?: Request): Record<string, unknown>[] {
   const rows = all<Record<string, unknown>>(OPP_QUERY);
-  return req ? scopeRows(rows, req.user) : rows;
+  const scoped = req ? scopeRows(rows, req.user) : rows;
+  if (!req) return scoped;
+  const groups = allowedProductGroups(req.user);
+  if (groups === null) return scoped;
+  if (groups.length === 0) return [];
+  const allowedIds = new Set<number>();
+  for (const i of all<{ opportunity_id: number }>(
+    `SELECT DISTINCT i.opportunity_id AS opportunity_id
+       FROM opportunity_items i
+       JOIN products p ON p.id = i.product_id
+      WHERE i.item_type = 'Product'
+        AND (p.product_group_id IS NULL OR p.product_group_id IN (${groups.map(() => "?").join(",")}))`,
+    groups,
+  )) {
+    if (i.opportunity_id != null) allowedIds.add(Number(i.opportunity_id));
+  }
+  if (allowedIds.size === 0) return [];
+  const hasAny = new Set<number>();
+  for (const i of all<{ opportunity_id: number }>(
+    `SELECT DISTINCT opportunity_id AS opportunity_id FROM opportunity_items WHERE item_type = 'Product'`,
+  )) {
+    if (i.opportunity_id != null) hasAny.add(Number(i.opportunity_id));
+  }
+  return scoped.filter((r) => !hasAny.has(Number(r.id)) || allowedIds.has(Number(r.id)));
 }
 
 function notFound(res: Response, what = "Resource"): Response {
@@ -212,14 +235,25 @@ export function createApiRouter(): Router {
   });
 
   // Shared option lists for the user-defined filters on the list pages.
-  api.get("/filters", (_req, res) => {
+  api.get("/filters", (req, res) => {
+    const allowedStatesList = allowedStates(req.user);
+    const groups = allowedProductGroups(req.user);
+    const allowedGroupSet = groups === null ? null : new Set(groups);
+    const statePlaceholders = allowedStatesList.length ? allowedStatesList.map(() => "?").join(",") : "NULL";
+    const groupPlaceholders = groups === null || groups.length === 0 ? null : groups.map(() => "?").join(",");
+    const groupInList = groups && groups.length > 0
+      ? ` AND o.id IN (SELECT DISTINCT i.opportunity_id FROM opportunity_items i JOIN products p ON p.id = i.product_id WHERE i.item_type = 'Product' AND (p.product_group_id IS NULL OR p.product_group_id IN (${groups.map(() => "?").join(",")})))`
+      : "";
     const countries = all<{ code: string | null; name: string | null; n: number }>(
       `SELECT json_extract(m.primary_address, '$.country.code') code,
               json_extract(m.primary_address, '$.country_name') name,
               COUNT(*) n
          FROM opportunities o JOIN members m ON m.id = o.venue_id
         WHERE o.venue_id IS NOT NULL
+          AND o.state IN (${statePlaceholders})
+          ${groupInList}
         GROUP BY code, name ORDER BY n DESC`,
+      groupPlaceholders ? [...allowedStatesList, ...groups!] : allowedStatesList,
     );
     const owners = all<{ id: number; name: string | null; n: number }>(
       `SELECT owned_by id, owner_name name, COUNT(*) n FROM opportunities
@@ -328,7 +362,7 @@ export function createApiRouter(): Router {
       to = `${year}-12-31`;
     } else if (!fromRaw && !toRaw && scope !== "all") {
       const range = resolveDateScope(
-        (["today", "tomorrow", "next_7_days", "next_30_days", "this_week", "next_week"].includes(scope)
+        (["today", "tomorrow", "next_7_days", "next_30_days", "this_month", "this_week", "next_week"].includes(scope)
           ? scope : "next_30_days") as Parameters<typeof resolveDateScope>[0],
         tz(),
       );
@@ -400,7 +434,13 @@ export function createApiRouter(): Router {
          FROM opportunity_items i LEFT JOIN products p ON p.id = i.product_id
         WHERE i.opportunity_id = ? ORDER BY i.path, i.id`,
       [id],
-    );
+    ).filter((it) => {
+      const groups = allowedProductGroups(req.user);
+      if (groups === null) return true;
+      if (it.item_type !== "Product" || it.product_id == null) return true;
+      const allowedSet = new Set(groups);
+      return allowedSet.has(Number(it.product_group_id ?? -1)) || Number(it.product_group_id ?? -1) < 0;
+    });
     res.json({
       opportunity: opp,
       items,
@@ -417,7 +457,7 @@ export function createApiRouter(): Router {
   api.get("/upcoming", (req, res) => {
     const scopeRaw = typeof req.query.scope === "string" ? req.query.scope : "next_30_days";
     const range = resolveDateScope(
-      (["today", "tomorrow", "next_7_days", "next_30_days", "this_week", "next_week"].includes(scopeRaw)
+      (["today", "tomorrow", "next_7_days", "next_30_days", "this_month", "this_week", "next_week"].includes(scopeRaw)
         ? scopeRaw
         : "next_30_days") as Parameters<typeof resolveDateScope>[0],
       tz(),
@@ -446,6 +486,9 @@ export function createApiRouter(): Router {
     const customField = typeof req.query.field === "string" ? req.query.field : "";
     const customValue = String(req.query.value ?? "").toLowerCase();
     const allowedFields = ["name", "barcode", "description", "tag_list", "group_name"];
+    const allowedGroupSet = allowedProductGroups(req.user) === null
+      ? null
+      : new Set(allowedProductGroups(req.user) ?? []);
 
     // Usage is pre-aggregated in product_usage at sync time. Selecting only
     // display columns (not the raw JSON payload) keeps this page fast.
@@ -464,6 +507,7 @@ export function createApiRouter(): Router {
     ).filter((r) => {
       if (!includeInactive && Number(r.active) !== 1) return false;
       if (groupId != null && Number(r.product_group_id) !== groupId) return false;
+      if (allowedGroupSet && allowedGroupSet.size > 0 && !allowedGroupSet.has(Number(r.product_group_id))) return false;
       if (stockMethod && String(r.stock_method) !== stockMethod) return false;
       if (stockType && String(r.allowed_stock_type) !== stockType) return false;
       if (usage === "used" && Number(r.times_used) === 0) return false;
@@ -521,6 +565,10 @@ export function createApiRouter(): Router {
     const to = typeof req.query.to === "string" ? req.query.to : null;
     const countries = typeof req.query.country === "string" ? [req.query.country]
       : Array.isArray(req.query.country) ? req.query.country.map(String) : [];
+    const groups = allowedProductGroups(req.user);
+    const groupPlaceholders = groups && groups.length > 0
+      ? ` AND (COALESCE(i.product_group_id, pp.product_group_id) IS NULL OR COALESCE(i.product_group_id, pp.product_group_id) IN (${groups.map(() => "?").join(",")}))`
+      : "";
     let rows = all<Record<string, unknown>>(
       `SELECT o.id, o.number, o.subject, o.starts_at, o.ends_at,
               o.state_name, o.status_name, o.owner_name, o.project_name, o.member_name,
@@ -529,9 +577,10 @@ export function createApiRouter(): Router {
          FROM opportunity_items i
          JOIN opportunities o ON o.id = i.opportunity_id
          LEFT JOIN members vm ON vm.id = o.venue_id
-        WHERE i.product_id = ?
+         LEFT JOIN products pp ON pp.id = i.product_id
+        WHERE i.product_id = ?${groupPlaceholders}
         GROUP BY o.id ORDER BY o.starts_at DESC LIMIT 500`,
-      [Number(req.params.id)],
+      groups && groups.length > 0 ? [Number(req.params.id), ...groups] : [Number(req.params.id)],
     );
     rows = rows.filter((r) => inDayRange(r.starts_at, from, to, tz()));
     if (countries.length) rows = rows.filter((r) => countries.includes(String(r.delivery_country ?? "")));
@@ -542,12 +591,14 @@ export function createApiRouter(): Router {
   });
 
   api.get("/product-groups", (req, res) => {
+    const groups = allowedProductGroups(req.user);
+    const allowedGroupSet = groups === null ? null : new Set(groups);
     const rows = all<Record<string, unknown>>(
       `SELECT g.*,
               (SELECT COUNT(*) FROM products p WHERE p.product_group_id = g.id) product_count,
               (SELECT COUNT(*) FROM opportunity_items i WHERE i.product_group_id = g.id) item_count
          FROM product_groups g ORDER BY g.name COLLATE NOCASE`,
-    );
+    ).filter((r) => allowedGroupSet === null || allowedGroupSet.size === 0 || allowedGroupSet.has(Number(r.id)));
     res.json(rows);
   });
 
@@ -578,6 +629,7 @@ export function createApiRouter(): Router {
   api.post("/rules/:id/evaluate", asyncRoute(async (req, res) => {
     const result = evaluateRuleById(Number(req.params.id), {
       timeZone: tz(), now: new Date(), allowedStates: allowedStates(req.user),
+      allowedProductGroups: allowedProductGroups(req.user),
     });
     if (!result) return notFound(res, "Rule");
     res.json(result);
@@ -586,6 +638,7 @@ export function createApiRouter(): Router {
   api.post("/rules/evaluate-all", asyncRoute(async (req, res) => {
     res.json(evaluateAllRulesFresh({
       timeZone: tz(), now: new Date(), allowedStates: allowedStates(req.user),
+      allowedProductGroups: allowedProductGroups(req.user),
     }));
   }));
 
@@ -611,7 +664,7 @@ export function createApiRouter(): Router {
       from = `${year}-01-01`; to = `${year}-12-31`;
     } else if (!from && !to && scope !== "all") {
       const range = resolveDateScope(
-        (["today", "tomorrow", "next_7_days", "next_30_days", "this_week", "next_week"].includes(scope) ? scope : "next_30_days") as Parameters<typeof resolveDateScope>[0],
+        (["today", "tomorrow", "next_7_days", "next_30_days", "this_month", "this_week", "next_week"].includes(scope) ? scope : "next_30_days") as Parameters<typeof resolveDateScope>[0],
         tz(),
       );
       from = range.from; to = range.to;

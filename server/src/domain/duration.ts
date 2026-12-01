@@ -212,7 +212,7 @@ export function todayInZone(timeZone: string, now = new Date()): string {
  * Resolve a relative date scope into an inclusive `[from, to]` day range.
  * Used by monitoring rules' "date scope" setting.
  */
-export type DateScope = "all" | "today" | "tomorrow" | "next_7_days" | "next_30_days" | "this_week" | "next_week";
+export type DateScope = "all" | "today" | "tomorrow" | "next_7_days" | "next_30_days" | "this_month" | "this_week" | "next_week";
 
 export function resolveDateScope(
   scope: DateScope,
@@ -231,6 +231,11 @@ export function resolveDateScope(
       return { from: today, to: addDays(today, 7) };
     case "next_30_days":
       return { from: today, to: addDays(today, 30) };
+    case "this_month": {
+      const [y, m] = today.split("-").map(Number);
+      const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+      return { from: `${y}-${String(m).padStart(2, "0")}-01`, to: `${y}-${String(m).padStart(2, "0")}-${String(last).padStart(2, "0")}` };
+    }
     case "this_week": {
       const dow = new Date(`${today}T00:00:00Z`).getUTCDay(); // 0=Sun
       const offsetToMonday = (dow + 6) % 7;

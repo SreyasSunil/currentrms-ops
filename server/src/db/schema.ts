@@ -363,6 +363,7 @@ CREATE TABLE IF NOT EXISTS users (
   provider     TEXT NOT NULL DEFAULT 'password',  -- password | microsoft | google
   provider_id  TEXT,
   role         TEXT NOT NULL DEFAULT 'viewer',    -- super_admin | admin | viewer
+  custom_role_id INTEGER,
   status       TEXT NOT NULL DEFAULT 'pending',   -- pending | approved | rejected
   created_at   TEXT NOT NULL,
   approved_at  TEXT,
@@ -377,6 +378,16 @@ CREATE TABLE IF NOT EXISTS sessions (
   expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+-- Admin-defined roles with per-role data visibility.
+CREATE TABLE IF NOT EXISTS custom_roles (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  description TEXT,
+  permissions TEXT NOT NULL,   -- JSON: valueVisibility, quotationVisibility, productGroupIds
+  created_at  TEXT NOT NULL,
+  updated_at  TEXT NOT NULL
+);
 
 -- Column visibility is a per-user preference, stored locally by the browser;
 -- no server schema is needed for it.

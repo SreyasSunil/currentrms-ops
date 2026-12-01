@@ -1,7 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import {
-  BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
-} from "recharts";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
 import { api, post, del, getToken, setToken, type AuthUser } from "./api";
 const RulesPage = lazy(() => import("./RulesPage"));
 const AdminPage = lazy(() => import("./AdminPage"));
@@ -178,6 +176,7 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
           <select value={scope} onChange={(e) => setScope(e.target.value)}>
             <option value="all">All time</option>
             <option value="this_year">This year (default)</option>
+            <option value="this_month">This month</option>
             <option value="today">Today</option>
             <option value="next_7_days">Next 7 days</option>
             <option value="next_30_days">Next 30 days</option>
@@ -220,14 +219,12 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
           {data.charts.byCountry.length ? (
             <div className="country-chart">
               <ResponsiveContainer width="100%" height={240}>
-                <PieChart>
-                  <Pie data={data.charts.byCountry} dataKey="count" nameKey="name"
-                    innerRadius={55} outerRadius={90} label>
-                    {data.charts.byCountry.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
-                  </Pie>
+                <BarChart data={data.charts.byCountry.slice(0, 8)} layout="vertical">
+                  <XAxis type="number" allowDecimals={false} />
+                  <YAxis type="category" dataKey="name" width={130} />
                   <Tooltip formatter={(v) => [`${v} jobs`, "Jobs"]} />
-                  <Legend />
-                </PieChart>
+                  <Bar dataKey="count" fill="#0891b2" radius={[0, 4, 4, 0]} />
+                </BarChart>
               </ResponsiveContainer>
               <ul className="country-list">
                 {data.charts.byCountry.slice(0, 6).map((c, i) => (

@@ -307,6 +307,8 @@ export function loadDataset(options: {
   now?: Date;
   /** When set, only opportunities in these lifecycle states are evaluated. */
   allowedStates?: readonly number[];
+  /** When set, only line items from these product groups are visible. */
+  allowedProductGroups?: number[] | null;
 }): EvaluationDataset {
   const rows = all<OpportunityRow>(`SELECT ${EVAL_COLUMNS.join(", ")} FROM opportunities`)
     .filter((r) => options.allowedStates == null || options.allowedStates.includes(Number(r.state)));
@@ -339,7 +341,35 @@ export function loadDataset(options: {
     });
   }
 
-  return { rows, itemsById, products, timeZone: options.timeZone, now: options.now ?? new Date() };
+  // Department isolation: drop line items that belong to product groups the
+  // caller is not allowed to see (text / ungrouped lines stay visible).
+  const allowedSet = options.allowedProductGroups === null
+    ? null
+    : new Set(options.allowedProductGroups);
+  const visibleItem = (item: ItemRow): boolean => {
+    if (allowedSet === null) return true;
+    if (item.item_type !== "Product" || item.product_id == null) return true;
+    const gid = products.get(item.product_id)?.product_group_id ?? item.product_group_id ?? null;
+    if (gid == null) return true;
+    if (allowedSet.has(gid)) return true;
+    if (item.is_group || item.is_subtotal) return true;
+    return false;
+  };
+  let rowsFinal = rows;
+  if (allowedSet) {
+    for (const [key, list] of itemsById) {
+      const kept = list.filter(visibleItem);
+      if (kept.length > 0) itemsById.set(key, kept);
+      else itemsById.delete(key);
+    }
+    rowsFinal = rows.filter((r) => {
+      const items = itemsById.get(Number(r.id));
+      if (!items || items.length === 0) return true;
+      return items.some((it) => it.item_type !== "Product" || it.product_id == null || visibleItem(it));
+    });
+  }
+
+  return { rows: rowsFinal, itemsById, products, timeZone: options.timeZone, now: options.now ?? new Date() };
 }
 
 // ---------------------------------------------------------------------------
@@ -515,15 +545,16 @@ export function evaluateAllRulesFresh(options: {
   timeZone: string;
   now?: Date;
   allowedStates?: readonly number[];
+  allowedProductGroups?: number[] | null;
 } & EvaluationOptions): RuleMatchResult[] {
-  const dataset = loadDataset({ timeZone: options.timeZone, now: options.now, allowedStates: options.allowedStates });
+  const dataset = loadDataset({ timeZone: options.timeZone, now: options.now, allowedStates: options.allowedStates, allowedProductGroups: options.allowedProductGroups });
   return evaluateAllRules(dataset, options);
 }
 
 /** Run a single rule by id (the "Run now" button). */
 export function evaluateRuleById(
   id: number,
-  options: { timeZone: string; now?: Date; allowedStates?: readonly number[] } & EvaluationOptions,
+  options: { timeZone: string; now?: Date; allowedStates?: readonly number[]; allowedProductGroups?: number[] | null } & EvaluationOptions,
 ): RuleMatchResult | null {
   const rule = getRule(id);
   if (!rule) return null;

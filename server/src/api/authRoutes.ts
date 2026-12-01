@@ -13,6 +13,8 @@ import {
   oauthConfigured,
   requireAuth,
   requireSuperAdmin,
+  requireManager,
+  effectivePermissions,
   tokenFromRequest,
   verifyPassword,
   type User,
@@ -153,16 +155,92 @@ export function createAuthRouter(): Router {
   });
 
   api.post("/admin/users/:id/role", requireAuth, requireSuperAdmin, (req, res) => {
-    const role = String((req.body as { role?: string })?.role ?? "viewer");
+    const body = req.body as { role?: string; customRoleId?: number | null };
+    const role = String(body.role ?? "viewer");
+    const customRoleId = body.customRoleId ?? null;
     if (!["admin", "viewer"].includes(role)) {
-      res.status(400).json({ error: "Role must be admin or viewer." });
+      res.status(400).json({ error: "Built-in role must be admin or viewer." });
       return;
     }
+    if (customRoleId != null) {
+      const exists = get<{ id: number }>("SELECT id FROM custom_roles WHERE id = ?", [customRoleId]);
+      if (!exists) { res.status(400).json({ error: "Unknown custom role." }); return; }
+    }
     const id = Number(req.params.id);
-    run("UPDATE users SET role = ? WHERE id = ? AND role != 'super_admin'", [role, id]);
+    run("UPDATE users SET role = ?, custom_role_id = ? WHERE id = ? AND role != 'super_admin'", [role, customRoleId, id]);
     const user = getUser(id);
     if (!user) { res.status(404).json({ error: "User not found." }); return; }
-    res.json({ user: publicUser(user) });
+    res.json({ user: { ...publicUser(user), customRoleId: user.custom_role_id } });
+  });
+
+  // ---- Custom roles --------------------------------------------------------
+  api.get("/admin/roles", requireAuth, requireManager, (_req, res) => {
+    const custom = all<{ id: number; name: string; description: string | null; permissions: string; created_at: string }>(
+      "SELECT id, name, description, permissions, created_at FROM custom_roles ORDER BY name COLLATE NOCASE",
+    ).map((r) => {
+      let permissions: unknown;
+      try { permissions = JSON.parse(r.permissions); } catch { permissions = null; }
+      return { ...r, permissions, builtin: false };
+    });
+    res.json([
+      { id: 0, name: "Super Admin", description: "Full access", permissions: effectivePermissions({ role: "super_admin" } as never), builtin: true },
+      { id: -1, name: "Admin", description: "Manages rules and users", permissions: effectivePermissions({ role: "admin" } as never), builtin: true },
+      { id: -2, name: "Viewer", description: "Read-only", permissions: effectivePermissions({ role: "viewer" } as never), builtin: true },
+      ...custom,
+    ]);
+  });
+
+  function validatePermissions(raw: unknown): string {
+    const p = raw as Record<string, unknown>;
+    if (!p || typeof p !== "object") throw new Error("Permissions are required.");
+    const groups = p.productGroupIds;
+    const ids = groups === null || groups === undefined || groups === "" ? null
+      : Array.isArray(groups) ? groups.map(Number).filter((n) => Number.isFinite(n) && n > 0) : null;
+    return JSON.stringify({
+      valueVisibility: Boolean(p.valueVisibility),
+      quotationVisibility: Boolean(p.quotationVisibility),
+      productGroupIds: ids,
+      manageRules: Boolean(p.manageRules),
+    });
+  }
+
+  api.post("/admin/roles", requireAuth, requireManager, (req, res) => {
+    const body = req.body as { name?: string; description?: string; permissions?: unknown };
+    const name = String(body.name ?? "").trim();
+    if (!name) { res.status(400).json({ error: "Role name is required." }); return; }
+    try {
+      const permissions = validatePermissions(body.permissions);
+      const now = new Date().toISOString();
+      const r = run(
+        "INSERT INTO custom_roles (name, description, permissions, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+        [name, body.description?.trim() || null, permissions, now, now],
+      );
+      const role = get<Record<string, unknown>>("SELECT * FROM custom_roles WHERE id = ?", [Number(r.lastInsertRowid)]);
+      res.status(201).json({ ...role, permissions: JSON.parse(String(role?.permissions ?? "{}")) });
+    } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+  });
+
+  api.put("/admin/roles/:id", requireAuth, requireManager, (req, res) => {
+    const id = Number(req.params.id);
+    const body = req.body as { name?: string; description?: string; permissions?: unknown };
+    const existing = get<{ id: number }>("SELECT id FROM custom_roles WHERE id = ?", [id]);
+    if (!existing) { res.status(404).json({ error: "Role not found." }); return; }
+    try {
+      const permissions = validatePermissions(body.permissions);
+      run(
+        "UPDATE custom_roles SET name = ?, description = ?, permissions = ?, updated_at = ? WHERE id = ?",
+        [String(body.name ?? "").trim() || "Unnamed role", body.description?.trim() || null, permissions, new Date().toISOString(), id],
+      );
+      const role = get<Record<string, unknown>>("SELECT * FROM custom_roles WHERE id = ?", [id]);
+      res.json({ ...role, permissions: JSON.parse(String(role?.permissions ?? "{}")) });
+    } catch (e) { res.status(400).json({ error: e instanceof Error ? e.message : String(e) }); }
+  });
+
+  api.delete("/admin/roles/:id", requireAuth, requireManager, (req, res) => {
+    const id = Number(req.params.id);
+    run("UPDATE users SET custom_role_id = NULL WHERE custom_role_id = ?", [id]);
+    const deleted = run("DELETE FROM custom_roles WHERE id = ?", [id]).changes > 0;
+    res.json({ deleted });
   });
 
   api.delete("/admin/users/:id", requireAuth, requireSuperAdmin, (req, res) => {
@@ -209,6 +287,6 @@ function setSessionCookie(req: Request, res: Response, token: string): void {
 function publicUser(u: User) {
   return {
     id: u.id, email: u.email, name: u.name, avatarUrl: u.avatar_url,
-    provider: u.provider, role: u.role, status: u.status,
+    provider: u.provider, role: u.role, customRoleId: u.custom_role_id, status: u.status,
   };
 }

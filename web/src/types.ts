@@ -25,6 +25,23 @@ export interface Notification {
   read: number; created_at: string;
 }
 
+export interface CustomRolePermissions {
+  valueVisibility: boolean;
+  quotationVisibility: boolean;
+  productGroupIds: number[] | null;
+  manageRules: boolean;
+}
+
+export interface CustomRole {
+  id: number;
+  name: string;
+  description: string | null;
+  permissions: CustomRolePermissions;
+  builtin: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface Meta {
   connected: boolean; subdomain: string | null; baseUrl: string;
   timeZone: string | null; lastSuccessfulSync: string | null;

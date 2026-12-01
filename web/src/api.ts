@@ -4,6 +4,7 @@ const BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 export interface AuthUser {
   id: number; email: string; name: string | null; avatarUrl: string | null;
   provider: string; role: "super_admin" | "admin" | "viewer"; status: string;
+  customRoleId: number | null;
 }
 
 const TOKEN_KEY = "currentrms.token";

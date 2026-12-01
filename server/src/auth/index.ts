@@ -32,6 +32,7 @@ export interface User {
   avatar_url: string | null;
   provider: string;
   role: Role;
+  custom_role_id: number | null;
   status: UserStatus;
   created_at: string;
   approved_at: string | null;
@@ -120,14 +121,14 @@ async function verifyClerkToken(token: string): Promise<User | null> {
 
 export function getUser(id: number): User | null {
   return get<User>(
-    "SELECT id, email, name, avatar_url, provider, role, status, created_at, approved_at FROM users WHERE id = ?",
+    "SELECT id, email, name, avatar_url, provider, role, custom_role_id, status, created_at, approved_at FROM users WHERE id = ?",
     [id],
   ) ?? null;
 }
 
 export function findByEmail(email: string): User | null {
   return get<User>(
-    "SELECT id, email, name, avatar_url, provider, role, status, created_at, approved_at FROM users WHERE email = ? COLLATE NOCASE",
+    "SELECT id, email, name, avatar_url, provider, role, custom_role_id, status, created_at, approved_at FROM users WHERE email = ? COLLATE NOCASE",
     [email],
   ) ?? null;
 }
@@ -196,7 +197,7 @@ export function requireSuperAdmin(req: Request, res: Response, next: NextFunctio
 /** Managers (admin or super admin) may edit rules and approve changes. */
 export function requireManager(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) { res.status(401).json({ error: "Sign in required." }); return; }
-  if (req.user.role !== "super_admin" && req.user.role !== "admin") {
+  if (!isSuperAdmin(req.user) && !effectivePermissions(req.user).manageRules) {
     res.status(403).json({ error: "Manager access required." });
     return;
   }
@@ -266,6 +267,41 @@ export function isSuperAdmin(user?: User | null): boolean {
   return user?.role === "super_admin";
 }
 
+/** Per-role data visibility. Custom roles replace the built-in defaults. */
+export interface RolePermissions {
+  valueVisibility: boolean;
+  quotationVisibility: boolean;
+  /** null = all product groups; otherwise the only groups this role may see. */
+  productGroupIds: number[] | null;
+  manageRules: boolean;
+}
+
+const BUILTIN_PERMISSIONS: Record<Role, RolePermissions> = {
+  super_admin: { valueVisibility: true, quotationVisibility: true, productGroupIds: null, manageRules: true },
+  admin: { valueVisibility: true, quotationVisibility: true, productGroupIds: null, manageRules: true },
+  viewer: { valueVisibility: false, quotationVisibility: false, productGroupIds: null, manageRules: false },
+};
+
+export function effectivePermissions(user?: User | null): RolePermissions {
+  if (!user) return BUILTIN_PERMISSIONS.viewer;
+  if (user.role === "super_admin") return BUILTIN_PERMISSIONS.super_admin;
+  if (user.custom_role_id != null) {
+    const row = get<{ permissions: string }>("SELECT permissions FROM custom_roles WHERE id = ?", [user.custom_role_id]);
+    if (row) {
+      try {
+        return { ...BUILTIN_PERMISSIONS.viewer, ...JSON.parse(row.permissions) } as RolePermissions;
+      } catch { /* fall through to built-in */ }
+    }
+  }
+  return BUILTIN_PERMISSIONS[user.role] ?? BUILTIN_PERMISSIONS.viewer;
+}
+
+/** Departments (product groups) this user may see. null means unrestricted. */
+export function allowedProductGroups(user?: User | null): number[] | null {
+  if (isSuperAdmin(user)) return null;
+  return effectivePermissions(user).productGroupIds;
+}
+
 export function settingBool(key: string, fallback = false): boolean {
   const row = get<{ value: string }>("SELECT value FROM app_settings WHERE key = ?", [key]);
   if (!row) return fallback;
@@ -281,7 +317,8 @@ export function settingBool(key: string, fallback = false): boolean {
  */
 export function allowedStates(user?: User | null): number[] {
   if (isSuperAdmin(user)) return [0, 1, 2, 3];
-  return settingBool("include_quotations") ? [2, 3] : [3];
+  return (settingBool("include_quotations") || effectivePermissions(user).quotationVisibility)
+    ? [2, 3] : [3];
 }
 
 /** Apply the visibility scope to a set of local opportunity rows. */
@@ -305,7 +342,8 @@ const PRICE_KEYS = new Set([
 export function hidePrices<T>(value: T, user?: User | null): T {
   // Hidden by default for everyone except the super admin. The Admin switch
   // can turn visibility back on intentionally.
-  if (!settingBool("hide_pricing", true) || isSuperAdmin(user)) return value;
+  if (isSuperAdmin(user) || effectivePermissions(user).valueVisibility) return value;
+  if (!settingBool("hide_pricing", true)) return value;
   const walk = (v: unknown): unknown => {
     if (Array.isArray(v)) return v.map(walk);
     if (v && typeof v === "object") {
