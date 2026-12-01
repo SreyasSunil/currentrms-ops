@@ -20,10 +20,14 @@ export function useLoad<T>(loader: () => Promise<T>, deps: unknown[], options: {
   const [nonce, setNonce] = useState(0);
   const loaderRef = useRef(loader);
   loaderRef.current = loader;
+  const dataRef = useRef(data);
+  dataRef.current = data;
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
+    // Keep showing existing data while refreshing — only show a skeleton on
+    // the very first load. This prevents flicker on periodic refreshes.
+    setLoading(dataRef.current == null);
     setError(null);
     loaderRef.current()
       .then((result) => {

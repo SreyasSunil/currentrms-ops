@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, Tooltip, ResponsiveContainer, Legend,
 } from "recharts";
@@ -718,13 +718,16 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  const wasRunning = useRef(false);
   useEffect(() => {
     let alive = true;
     const poll = () => api<SyncStatus>("/sync/status")
       .then((status) => {
         if (!alive) return;
         setSyncStatus(status);
-        if (!status.running) reload();
+        // Refresh meta only once, when a run actually finishes.
+        if (wasRunning.current && !status.running) reload();
+        wasRunning.current = status.running;
       })
       .catch(() => undefined);
     void poll();
@@ -732,7 +735,7 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
     return () => { alive = false; window.clearInterval(timer); };
   }, [reload]);
   async function sync() {
-    setSyncing(true); setMsg(null);
+    setSyncing(true); setMsg(null); wasRunning.current = true;
     try {
       const r = await post<{ status: string; entities: Array<{ entity: string; status: string; records: number }> }>("/sync");
       setMsg(`${r.status}: ${r.entities.map((e) => `${e.entity}=${e.records}`).join(", ")}`); reload();
@@ -740,7 +743,7 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
     finally { setSyncing(false); }
   }
   async function backfill() {
-    setSyncing(true); setMsg(null);
+    setSyncing(true); setMsg(null); wasRunning.current = true;
     try {
       const r = await post<{ status: string; entities: Array<{ entity: string; status: string; records: number }> }>("/sync/backfill");
       setMsg(`Backfill ${r.status}: ${r.entities.map((e) => `${e.entity}=${e.records}`).join(", ")}`); reload();
