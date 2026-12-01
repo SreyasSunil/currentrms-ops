@@ -15,9 +15,9 @@ import { all, get, run, getSetting } from "../db/index.js";
 import { config, publicConfig } from "../config.js";
 import { startSync, getLastSuccessfulSync, isSyncRunning } from "../sync/engine.js";
 import type { SyncEntity } from "../crm/types.js";
-import { requireManager } from "../auth/index.js";
-import { visibilityFor, type Visibility } from "../auth/scope.js";
-import { resolveTimeZone, bucketKey, parseInstant, resolveDateScope } from "../domain/duration.js";
+import { requireManager, parsePermissions } from "../auth/index.js";
+import { visibilityFor, opportunityIdsForGroups, type Visibility } from "../auth/scope.js";
+import { resolveTimeZone, bucketKey, parseInstant, resolveDateScope, startOfDay, addDays, todayInZone } from "../domain/duration.js";
 import { inDayRange, dayKey } from "../domain/display.js";
 import { buildItemTree } from "../domain/itemTree.js";
 import { windowStart } from "../sync/engine.js";
@@ -158,6 +158,7 @@ const OPP_COLS = `o.id, o.number, o.subject, o.description, o.state, o.state_nam
   o.status, o.status_name, o.member_id, o.member_name, o.project_id, o.project_name,
   o.venue_id, o.venue_name, o.owned_by, o.owner_name, o.starts_at, o.ends_at,
   o.charge_starts_at, o.charge_ends_at, o.setup_starts_at, o.ordered_at,
+  o.show_starts_at, o.takedown_starts_at,
   o.charge_total, o.chargeable_days, o.reference, o.is_work_order, o.items_fetched,
   o.tag_list, o.crm_created_at, o.crm_updated_at, o.synced_at,
   json_extract(vm.primary_address, '$.country_name') AS delivery_country,
@@ -359,6 +360,25 @@ function scopeRestricted(req: Request, rows: NotificationRow[]): Array<Omit<Noti
     });
   }
   return out;
+}
+
+/**
+ * Fill the in-memory caches right after start-up, so the first user doesn't
+ * wait ~4 s for them: all opportunity rows, and the job set of every custom
+ * role's product groups.
+ */
+export function warmCaches(): void {
+  const started = Date.now();
+  try {
+    cachedOpportunityRows();
+    for (const r of all<{ permissions: string }>("SELECT permissions FROM custom_roles")) {
+      const groups = parsePermissions(r.permissions)?.productGroupIds;
+      if (groups?.length) opportunityIdsForGroups(groups);
+    }
+    console.log(`[cache] warmed in ${Date.now() - started} ms`);
+  } catch (err) {
+    console.warn("[cache] warm-up skipped:", err instanceof Error ? err.message : err);
+  }
 }
 
 export function createApiRouter(): Router {
@@ -614,8 +634,7 @@ export function createApiRouter(): Router {
     // Explicit columns only: `raw` is the full Current RMS payload as a JSON
     // *string*, which price hiding cannot see inside (it would leak charges).
     const opp = get<Record<string, unknown>>(
-      `SELECT ${OPP_COLS}, o.show_starts_at, o.takedown_starts_at, o.deliver_starts_at,
-              o.collect_starts_at, o.quote_invalid_at
+      `SELECT ${OPP_COLS}, o.deliver_starts_at, o.collect_starts_at, o.quote_invalid_at
          ${OPP_FROM} WHERE o.id = ?`,
       [id],
     );
@@ -627,6 +646,35 @@ export function createApiRouter(): Router {
       itemsFetched: Number(opp.items_fetched) === 1,
       groups: buildItemTree(items as unknown as Parameters<typeof buildItemTree>[0]),
     });
+  });
+
+  // Gantt / schedule: work orders whose [starts_at, ends_at] overlaps the window.
+  // `from`/`to` are calendar days in the operating timezone; the response gives
+  // the window as exact instants so the client can position bars precisely.
+  api.get("/gantt", (req, res) => {
+    const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+    const zone = tz();
+    const today = todayInZone(zone);
+    const from = isDay(req.query.from) ? req.query.from : today;
+    let to = isDay(req.query.to) ? req.query.to : addDays(from, 30);
+    if (to < from) to = from;
+    // Guard against accidental multi-year requests (a year view is 366 days).
+    if (addDays(from, 400) < to) to = addDays(from, 400);
+    const startAt = startOfDay(from, zone).toISOString();
+    const endAt = startOfDay(addDays(to, 1), zone).toISOString(); // exclusive
+    const items = allOpportunities(req)
+      .filter((r) => Number(r.is_work_order) === 1 && r.starts_at && r.ends_at
+        && String(r.starts_at) < endAt && String(r.ends_at) > startAt)
+      .sort((a, b) => String(a.starts_at).localeCompare(String(b.starts_at))
+        || String(a.ends_at).localeCompare(String(b.ends_at)))
+      .slice(0, 5000)
+      .map((r) => ({
+        id: r.id, number: r.number, subject: r.subject, member_name: r.member_name,
+        owner_name: r.owner_name, delivery_country: r.delivery_country, venue: r.venue,
+        starts_at: r.starts_at, ends_at: r.ends_at,
+        show_starts_at: r.show_starts_at, takedown_starts_at: r.takedown_starts_at,
+      }));
+    res.json({ from, to, startAt, endAt, today, now: new Date().toISOString(), timeZone: zone, items });
   });
 
   api.get("/work-orders", (req, res) => {

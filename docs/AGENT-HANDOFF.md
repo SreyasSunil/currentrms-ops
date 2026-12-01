@@ -190,6 +190,36 @@
   hitting the OS lookup per row (empty `CURRENT_RMS_TIME_ZONE`), and reloading
   32k rows per request.
 - `/api/meta` takes the opportunity count and `itemsCoverage` from the cache.
+- **Department-restricted users**: `opportunityIdsForGroups` (`auth/scope.ts`)
+  joined all ~360k line items on every request (~3 s). Cached per group set,
+  invalidated by `sync_runs` for `opportunity_items` / `products`, ≤ every 30 s
+  during a sync.
+- **Clerk users**: `verifyClerkToken` called Clerk's API for the profile on
+  every request (~300 ms). The JWT is still verified every time; the
+  Clerk-subject → local-user mapping is cached for 5 min (role/status always
+  re-read locally).
+- `warmCaches()` (routes.ts) fills the opportunity cache and every custom
+  role's group set ~0.5 s after the server starts listening (~6–7 s, logged as `[cache] warmed`).
+- Restricted Clerk user, measured: dashboard 9.9 s → 0.11 s, lists 6.5 s →
+  0.06 s, `/auth/me` 343 ms → 37 ms.
+
+### 4.8 Work order schedule (Gantt) on the Dashboard
+- `web/src/Gantt.tsx` + `web/src/gantt.css`, placed under the KPI tiles; data
+  from `GET /api/gantt?from=YYYY-MM-DD&to=YYYY-MM-DD` (work orders whose
+  `[starts_at, ends_at]` overlaps the window, visibility applied, max 5 000,
+  window capped at ~400 days; returns exact `startAt`/`endAt` instants, `today`, `now`).
+- Views Week / Month / Quarter / Year (own scale, independent of the dashboard
+  "Viewing" scope), Previous / Today / Next, two-tier header, weekend shading,
+  today line.
+- Bars split into Setup → Show → De-rig from `show_starts_at` /
+  `takedown_starts_at` (now part of `OPP_COLS`); single "dates only" bar otherwise.
+- Virtualised rows (40 px, only visible rows rendered), search, group by
+  Country / Owner (collapsible), tooltip, click → `OpportunityDrawer`.
+  View and grouping persist per browser.
+- Animations: bars grow in (staggered); bars and columns transition when the
+  view/period changes (stable keys); respects `prefers-reduced-motion`.
+- When the period contains today it opens scrolled to jobs starting from the
+  last 24 h.
 
 ## 5. API endpoint inventory (server/src/api/routes.ts, auth in authRoutes.ts)
 
@@ -212,6 +242,7 @@ Data: `GET /api/meta` (+ `itemsCoverage`), `GET /api/settings`, `GET /api/filter
 `GET /api/sync/status`, `GET /api/sync/runs`, `GET /api/errors`,
 `GET /api/dashboard`, `GET /api/opportunities` (`sort=upcoming`, `group=<id>`),
 `GET /api/opportunities/:id` (explicit columns, no `raw`),
+`GET /api/gantt` (work-order schedule window, §4.8),
 `GET /api/work-orders`, `GET /api/upcoming` (state only, no status exclusion),
 `GET /api/products`, `GET /api/products/:id/image`, `GET /api/products/:id/jobs`,
 `GET /api/product-groups`, `GET /api/rules`, `POST /api/rules`,
@@ -258,7 +289,9 @@ Data: `GET /api/meta` (+ `itemsCoverage`), `GET /api/settings`, `GET /api/filter
   line items for ≈12% of jobs.
 - Users: Super Admin (owner); three Viewers on custom roles
   **Audio Incharge** (2 users) and **IT Incharge** (1 user). Both roles have
-  **values OFF** (turned off at the owner's request), quotations ON, one
+  **values OFF** (turned off at the owner's request; Audio Incharge was once
+  re-saved with values on from an Admin page opened before the change, then
+  turned off again — reload Admin before editing roles), quotations ON, one
   product group each.
 
 ## 9. Known issues / pending

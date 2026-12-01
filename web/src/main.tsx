@@ -15,6 +15,7 @@ import "./skeleton-ui.css";
 import "./selection.css";
 import "./range-calendar.css";
 import "./progress.css";
+import "./gantt.css";
 
 const clerkKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
 

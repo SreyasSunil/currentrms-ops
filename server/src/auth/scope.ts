@@ -10,7 +10,7 @@
  * opportunity whose items have not been fetched yet is therefore hidden from
  * restricted users until the item sync reaches it.
  */
-import { all } from "../db/index.js";
+import { all, get } from "../db/index.js";
 import { allowedProductGroups, allowedStates, isSuperAdmin, type User } from "./index.js";
 
 export interface Visibility {
@@ -27,9 +27,38 @@ export interface Visibility {
   itemVisible(item: { item_type?: unknown; product_id?: unknown; is_group?: unknown; is_subtotal?: unknown }, groupId: unknown): boolean;
 }
 
-/** Opportunity ids containing at least one product line from the given groups. */
-export function opportunityIdsForGroups(groups: readonly number[]): Set<number> {
+// The lookup below joins all line items (~360k) to products and took ~3 s,
+// on every request of every department-restricted user. Its answer only
+// changes when a sync writes items or products, which `sync_runs` records page
+// by page, so it is cached per group set and invalidated by that signal.
+// During a running sync it is refreshed at most every 30 s.
+const groupIdsCache = new Map<string, { signal: string; at: number; ids: ReadonlySet<number> }>();
+const GROUP_CACHE_TTL_MS = 10 * 60_000;
+const GROUP_CACHE_MIN_AGE_DURING_SYNC_MS = 30_000;
+
+function itemsSignal(): { key: string; running: boolean } {
+  const s = get<{ n: number; id: number | null; p: number | null; u: number | null; running: number }>(
+    `SELECT COUNT(*) n, MAX(id) id, SUM(pages_fetched) p, SUM(records_upserted) u, SUM(status = 'running') running
+       FROM sync_runs WHERE entity IN ('opportunity_items', 'products')`,
+  );
+  return { key: `${s?.n}|${s?.id}|${s?.p}|${s?.u}|${s?.running}`, running: (s?.running ?? 0) > 0 };
+}
+
+/** Opportunity ids containing at least one product line from the given groups (cached). */
+export function opportunityIdsForGroups(groups: readonly number[]): ReadonlySet<number> {
   if (groups.length === 0) return new Set();
+  const cacheKey = [...groups].sort((a, b) => a - b).join(",");
+  const signal = itemsSignal();
+  const hit = groupIdsCache.get(cacheKey);
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (hit && hit.signal === signal.key && age < GROUP_CACHE_TTL_MS) return hit.ids;
+  if (hit && signal.running && age < GROUP_CACHE_MIN_AGE_DURING_SYNC_MS) return hit.ids;
+  const ids = queryOpportunityIdsForGroups(groups);
+  groupIdsCache.set(cacheKey, { signal: signal.key, at: Date.now(), ids });
+  return ids;
+}
+
+function queryOpportunityIdsForGroups(groups: readonly number[]): Set<number> {
   const rows = all<{ opportunity_id: number | null }>(
     `SELECT DISTINCT i.opportunity_id AS opportunity_id
        FROM opportunity_items i

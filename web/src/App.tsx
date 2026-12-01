@@ -16,6 +16,7 @@ import type { Opportunity, Page, Notification, Meta, ColumnDef, SyncStatus, Sync
 import { progressOf } from "./types";
 import { ItemsCoverageNote, GlobalItemsCoverageNote } from "./CoverageNote";
 import OpportunityDrawer from "./OpportunityDetail";
+import WorkOrderGantt from "./Gantt";
 import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible, setDisplayTimeZone } from "./types";
 import {
   SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
@@ -209,6 +210,8 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
         </div>)}
       </div>
       <ItemsCoverageNote coverage={k.itemsCoverage} />
+      {/* Has its own Week/Month/Quarter/Year scale, independent of "Viewing". */}
+      <WorkOrderGantt user={user} />
       <div className="grid-2">
         {/* The state split is already in the KPI tiles; users who may see values get the money view here instead. */}
         {showValues ? <ValueByCurrencyCard values={k.valueByCurrency!} /> : <Card title="Opportunities by state">

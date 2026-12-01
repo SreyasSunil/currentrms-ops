@@ -108,10 +108,30 @@ export async function userFromToken(token: string | null | undefined): Promise<U
  * of truth for approval status and role, so the existing Admin workflow works
  * unchanged and no public webhook is required.
  */
+// Fetching the Clerk profile is a network call (~300 ms). It was made on every
+// API request; the token itself is still verified every time (signature and
+// expiry), but the Clerk-user → local-user mapping is remembered briefly.
+// Role and status are always re-read from the local database.
+const clerkIdentityCache = new Map<string, { userId: number; at: number }>();
+const CLERK_IDENTITY_TTL_MS = 5 * 60_000;
+
 async function verifyClerkToken(token: string): Promise<User | null> {
   if (!clerk) return null;
   const payload = await verifyClerkJwt(token, { secretKey: config.auth.clerkSecretKey });
-  const clerkUser = await clerk.users.getUser(payload.sub);
+  const cached = clerkIdentityCache.get(payload.sub);
+  if (cached && Date.now() - cached.at < CLERK_IDENTITY_TTL_MS) {
+    const user = getUser(cached.userId);
+    if (user) return user;
+    clerkIdentityCache.delete(payload.sub); // local account was removed
+  }
+  const user = await resolveClerkUser(payload.sub);
+  if (user) clerkIdentityCache.set(payload.sub, { userId: user.id, at: Date.now() });
+  return user;
+}
+
+async function resolveClerkUser(sub: string): Promise<User | null> {
+  if (!clerk) return null;
+  const clerkUser = await clerk.users.getUser(sub);
   const primary = clerkUser.emailAddresses.find((e) => e.id === clerkUser.primaryEmailAddressId)
     ?? clerkUser.emailAddresses[0];
   const email = primary?.emailAddress;

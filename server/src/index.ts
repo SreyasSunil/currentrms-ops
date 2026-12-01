@@ -13,7 +13,7 @@ import https from "node:https";
 import type { Request, Response, NextFunction } from "express";
 import { config } from "./config.js";
 import { getDb } from "./db/index.js";
-import { createApiRouter } from "./api/routes.js";
+import { createApiRouter, warmCaches } from "./api/routes.js";
 import { createAuthRouter } from "./api/authRoutes.js";
 import { attachUser, requireAuth, hidePrices, bootstrapSuperAdmin, normalizeStoredRoles } from "./auth/index.js";
 import { startScheduler, rebuildProductUsage, markInterruptedRuns } from "./sync/engine.js";
@@ -66,6 +66,8 @@ const server = app.listen(config.port, () => {
   console.log(`[api] listening on http://localhost:${config.port}`);
   console.log(`[api] health: http://localhost:${config.port}/health`);
   console.log(`[db]  ${config.databasePath}`);
+  // After the port is open, so start-up isn't delayed.
+  setTimeout(warmCaches, 500);
 });
 
 server.on("error", (err) => {
