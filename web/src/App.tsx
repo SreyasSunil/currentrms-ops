@@ -768,6 +768,8 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
   const [moneyOn, setMoneyOn] = useState(() => isMoneyVisible());
   const [, forceZoneRender] = useState(0);
   useEffect(() => {
+    // Don't call the protected endpoint before sign-in (avoids a spurious 401).
+    if (!getToken()) return;
     api<Meta>("/meta").then((m) => {
       setDisplayTimeZone(m.timeZone);
       forceZoneRender((n) => n + 1);
