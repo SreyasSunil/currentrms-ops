@@ -40,6 +40,8 @@ export interface SyncProgress {
 }
 
 export interface SyncOptions {
+  /** 'recent' (default) = rolling freshness window; 'backfill' = full history. */
+  mode?: "recent" | "backfill";
   /** Only sync these entities (defaults to all). */
   entities?: SyncEntity[];
   /** Cap on pages per entity. */
@@ -71,9 +73,12 @@ export interface SyncResult {
  * so that a large account does not spend thousands of API requests (and a
  * large amount of local computation) on data nobody monitors.
  */
-export function windowStart(now = new Date()): Date {
+export function windowStart(
+  months = config.sync.lookbackMonths,
+  now = new Date(),
+): Date {
   const d = new Date(now.getTime());
-  d.setUTCMonth(d.getUTCMonth() - config.sync.lookbackMonths);
+  d.setUTCMonth(d.getUTCMonth() - months);
   return d;
 }
 
@@ -122,7 +127,9 @@ export function createClient(): CurrentRmsClient {
  *     item table so the incremental item sync rebuilds it correctly.
  */
 function prepareLocalData(): void {
-  const from = windowStart().toISOString();
+  // Historical data is retained; only records outside the full history window
+  // and non-committed states are ever pruned.
+  const from = windowStart(config.sync.historyMonths).toISOString();
   run('DELETE FROM opportunity_items WHERE opportunity_id IN (SELECT id FROM opportunities WHERE starts_at < ? OR state IN (0, 1))', [from]);
   run('DELETE FROM opportunities WHERE starts_at < ? OR state IN (0, 1)', [from]);
   if (getSetting('item_resolution_v2') !== '1') {
@@ -154,6 +161,12 @@ export async function runSync(options: SyncOptions = {}): Promise<SyncResult> {
   const startedAt = new Date();
   const client = options.client ?? createClient();
   const maxPages = options.maxPages ?? config.sync.maxPages;
+  const mode = options.mode ?? (
+    !getSetting("history_backfilled_at") && countRows("opportunities") === 0
+      ? "backfill"
+      : "recent"
+  );
+  const windowMonths = mode === "backfill" ? config.sync.historyMonths : config.sync.lookbackMonths;
   const wanted = new Set<SyncEntity>(options.entities ?? SYNC_ORDER);
   const ordered = SYNC_ORDER.filter((e) => wanted.has(e));
 
@@ -165,7 +178,7 @@ export async function runSync(options: SyncOptions = {}): Promise<SyncResult> {
     let records = 0;
     let pages = 0;
     try {
-      records = await syncEntity(client, entity, maxPages, (page, count, totalRows, perPage) => {
+      records = await syncEntity(client, entity, maxPages, windowMonths, (page, count, totalRows, perPage) => {
         pages = Math.max(pages, page);
         const totalPages = totalRows && perPage
           ? Math.ceil(totalRows / perPage)
@@ -222,6 +235,7 @@ export async function runSync(options: SyncOptions = {}): Promise<SyncResult> {
 
   if (status === "success") {
     setLastSuccess(syncResult.finishedAt);
+    if (mode === "backfill") setSetting("history_backfilled_at", syncResult.finishedAt);
   }
 
   return syncResult;
@@ -232,6 +246,7 @@ async function syncEntity(
   client: CurrentRmsClient,
   entity: SyncEntity,
   maxPages: number,
+  windowMonths: number,
   onpage: (page: number, records: number, totalRows?: number | null, perPage?: number) => void,
 ): Promise<number> {
   const syncedAt = new Date().toISOString();
@@ -291,7 +306,7 @@ async function syncEntity(
       // cancelled jobs, which monitoring still needs to see historically.
       // `starts_at_gteq` pushes the 2-month window into the API itself — the
       // filter is verified against the official Ransack predicate list.
-      const from = windowStart().toISOString();
+      const from = windowStart(windowMonths).toISOString();
       for await (const { record, page, totalRows, perPage } of client.paginateOpportunities(
         { filterMode: "all", filters: { starts_at_gteq: from, state_in: [2, 3] }, include: ["member", "owner", "project"] },
         maxPages,
@@ -311,7 +326,7 @@ async function syncEntity(
         `SELECT id FROM opportunities
           WHERE starts_at >= ? AND (is_work_order = 1 OR starts_at >= ?) AND (items_fetched = 0 OR crm_updated_at > last_seen_at)
           ORDER BY id`,
-        [windowStart().toISOString(), new Date().toISOString()],
+        [windowStart(windowMonths).toISOString(), new Date().toISOString()],
       );
       for (let i = 0; i < targets.length; i++) {
         const oppId = targets[i].id;
@@ -330,7 +345,7 @@ async function syncEntity(
           [syncedAt, oppId],
         );
         count += items.length;
-        onpage(i + 1, count, targets.length, 1);
+        onpage(i + 1, i + 1, targets.length, 1);
       }
       rebuildProductUsage();
       return count;

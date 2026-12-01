@@ -739,6 +739,14 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
     } catch (e) { setMsg(`Sync failed: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setSyncing(false); }
   }
+  async function backfill() {
+    setSyncing(true); setMsg(null);
+    try {
+      const r = await post<{ status: string; entities: Array<{ entity: string; status: string; records: number }> }>("/sync/backfill");
+      setMsg(`Backfill ${r.status}: ${r.entities.map((e) => `${e.entity}=${e.records}`).join(", ")}`); reload();
+    } catch (e) { setMsg(`Backfill failed: ${e instanceof Error ? e.message : String(e)}`); }
+    finally { setSyncing(false); }
+  }
   if (loading) return (
     <div className="stack fade-in">
       <SkeletonCard title="Connection"><SkeletonText lines={7} /></SkeletonCard>
@@ -754,7 +762,10 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
           <dt>Status</dt><dd><span className={`chip ${data.connected ? "success" : "error"}`}>{data.connected ? "Connected" : "Not configured"}</span></dd>
           <dt>Subdomain</dt><dd><code>{data.subdomain ?? "—"}</code></dd>
           <dt>Timezone</dt><dd>{data.timeZone ?? "System default"}</dd>
-          <dt>Data window</dt><dd>From {date(data.windowStart)} · last {data.lookbackMonths} months only</dd>
+          <dt>Routine sync window</dt><dd>Last {data.lookbackMonths} months · from {date(data.windowStart)}</dd>
+          <dt>History in local DB</dt><dd>
+            Last {data.historyMonths} months · {data.historyBackfilledAt ? `backfilled ${ago(data.historyBackfilledAt)}` : "not yet backfilled"}
+          </dd>
           <dt>Last successful sync</dt><dd>{ago(data.lastSuccessfulSync)}</dd>
           <dt>Your role</dt><dd><span className="chip">{user.role.replace("_", " ")}</span></dd>
         </dl>
@@ -766,9 +777,14 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
         {Object.entries(data.counts).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl></Card>
       {user.role === "super_admin" && (
-        <Card title="Synchronise now" actions={<button className="btn primary" disabled={syncing || data.syncRunning || syncStatus?.running} onClick={sync}>
-          {syncing || syncStatus?.running ? <><span className="spinner small" /> Syncing…</> : "Run sync"}
-        </button>}>
+        <Card title="Synchronise now" actions={<div className="toolbar">
+          <button className="btn primary" disabled={syncing || data.syncRunning || syncStatus?.running} onClick={sync}>
+            {syncing || syncStatus?.running ? <><span className="spinner small" /> Syncing…</> : "Sync recent"}
+          </button>
+          <button className="btn" disabled={syncing || data.syncRunning || syncStatus?.running} onClick={backfill}>
+            Backfill history
+          </button>
+        </div>}>
           <p className="muted">Pulls opportunities, items, products and groups from Current RMS. Read-only — nothing is written back.</p>
           {syncStatus?.runs.map((run) => {
             const pct = progressOf(run);
@@ -778,7 +794,7 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
                   <strong>{run.entity}</strong>
                   <span className="muted">
                     {run.status === "running"
-                      ? `${run.pages_fetched}${run.total_pages ? ` / ${run.total_pages}` : ""} pages · ${run.records_seen}${run.total_records ? ` / ${run.total_records}` : ""} records`
+                      ? `${run.pages_fetched}${run.total_pages ? ` / ${run.total_pages}` : ""} ${run.entity === "opportunity_items" ? "jobs" : "pages"} · ${run.records_seen}${run.total_records ? ` / ${run.total_records}` : ""} ${run.entity === "opportunity_items" ? "processed" : "records"}`
                       : run.status}
                   </span>
                 </span>

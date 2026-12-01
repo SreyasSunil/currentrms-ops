@@ -28,7 +28,8 @@ export interface Notification {
 export interface Meta {
   connected: boolean; subdomain: string | null; baseUrl: string;
   timeZone: string | null; lastSuccessfulSync: string | null;
-  windowStart: string | null; lookbackMonths: number; syncRunning: boolean;
+  windowStart: string | null; lookbackMonths: number; historyMonths: number;
+  historyBackfilledAt: string | null; syncRunning: boolean;
   counts: Record<string, number>;
 }
 

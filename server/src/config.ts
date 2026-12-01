@@ -41,8 +41,10 @@ export interface Config {
     intervalMinutes: number;
     maxPages: number;
     perPage: number;
-    /** Only pull opportunities starting from this many months ago. */
+    /** Rolling window used by routine syncs (freshness). */
     lookbackMonths: number;
+    /** Full retention window used by the one-time historical backfill. */
+    historyMonths: number;
   };
   auth: {
     superAdminEmail: string;
@@ -75,9 +77,10 @@ export const config: Config = {
   },
   sync: {
     intervalMinutes: int("SYNC_INTERVAL_MINUTES", 15),
-    maxPages: int("SYNC_MAX_PAGES", 100),
+    maxPages: int("SYNC_MAX_PAGES", 600),
     perPage: 100, // Current RMS maximum
-    lookbackMonths: Math.max(1, int("LOOKBACK_MONTHS", 2)),
+    lookbackMonths: Math.max(1, int("RECENT_LOOKBACK_MONTHS", int("LOOKBACK_MONTHS", 2))),
+    historyMonths: Math.max(1, int("HISTORY_MONTHS", 120)),
   },
   auth: {
     superAdminEmail: str("SUPER_ADMIN_EMAIL"),

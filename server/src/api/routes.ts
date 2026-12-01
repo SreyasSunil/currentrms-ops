@@ -179,6 +179,8 @@ export function createApiRouter(): Router {
       syncRunning: isSyncRunning(),
       windowStart: windowStart().toISOString(),
       lookbackMonths: config.sync.lookbackMonths,
+      historyMonths: config.sync.historyMonths,
+      historyBackfilledAt: getSetting("history_backfilled_at"),
       counts: {
         opportunities: get<{ n: number }>("SELECT COUNT(*) n FROM opportunities")?.n ?? 0,
         products: get<{ n: number }>("SELECT COUNT(*) n FROM products")?.n ?? 0,
@@ -264,6 +266,15 @@ export function createApiRouter(): Router {
       ? req.query.entities.split(",").filter((e) => ["product_groups", "members", "products", "projects", "opportunities", "opportunity_items", "activities"].includes(e)) as SyncEntity[]
       : undefined;
     const result = await runSync({ maxPages, ...(entities ? { entities } : {}) });
+    res.json(result);
+  }));
+
+  api.post("/sync/backfill", requireManager, asyncRoute(async (_req, res) => {
+    if (isSyncRunning()) {
+      res.status(409).json({ error: "A synchronisation is already running." });
+      return;
+    }
+    const result = await runSync({ mode: "backfill", maxPages: config.sync.maxPages });
     res.json(result);
   }));
 
