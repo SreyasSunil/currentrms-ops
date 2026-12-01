@@ -94,6 +94,16 @@ const COLUMN_ADDITIONS: ReadonlyArray<{ table: string; column: string; ddl: stri
     column: "icon_url",
     ddl: "icon_url TEXT",
   },
+  {
+    table: "sync_runs",
+    column: "total_pages",
+    ddl: "total_pages INTEGER",
+  },
+  {
+    table: "sync_runs",
+    column: "total_records",
+    ddl: "total_records INTEGER",
+  },
 ];
 
 function ensureColumns(db: DatabaseSync): void {

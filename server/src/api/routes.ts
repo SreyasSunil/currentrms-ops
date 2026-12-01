@@ -267,6 +267,29 @@ export function createApiRouter(): Router {
     res.json(result);
   }));
 
+  api.get("/sync/status", (_req, res) => {
+    const rows = all<Record<string, unknown>>(
+      `SELECT entity, status, started_at, finished_at, pages_fetched, records_seen,
+              records_upserted, total_pages, total_records, duration_ms, error_message
+         FROM sync_runs
+        WHERE id IN (SELECT MAX(id) FROM sync_runs GROUP BY entity)
+        ORDER BY started_at DESC`,
+    );
+    const runs = rows.map((r) => {
+      const pages = Number(r.pages_fetched ?? 0);
+      const totalPages = r.total_pages == null ? null : Number(r.total_pages);
+      const seen = Number(r.records_seen ?? 0);
+      const total = r.total_records == null ? null : Number(r.total_records);
+      const percent = totalPages && totalPages > 0
+        ? Math.min(100, Math.round((pages / totalPages) * 100))
+        : total && total > 0
+          ? Math.min(100, Math.round((seen / total) * 100))
+          : null;
+      return { ...r, percent };
+    });
+    res.json({ running: isSyncRunning(), runs });
+  });
+
   api.get("/sync/runs", (req, res) => {
     const limit = intParam(req.query.limit, 50, 1, 100_000);
     res.json(all(`SELECT * FROM sync_runs ORDER BY started_at DESC LIMIT ${limit}`));

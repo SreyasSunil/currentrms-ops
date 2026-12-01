@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS sync_runs (
   pages_fetched     INTEGER NOT NULL DEFAULT 0,
   records_seen      INTEGER NOT NULL DEFAULT 0,
   records_upserted  INTEGER NOT NULL DEFAULT 0,
+  total_pages       INTEGER,
+  total_records     INTEGER,
   duration_ms       INTEGER,
   error_message     TEXT,
   detail            TEXT

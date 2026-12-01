@@ -14,7 +14,8 @@ import { DataTable, apiPageSize } from "./DataTable";
 import DateRange from "./DateRange";
 import MultiSelect from "./MultiSelect";
 import Toggle from "./Toggle";
-import type { Opportunity, Page, Notification, Meta, ColumnDef } from "./types";
+import type { Opportunity, Page, Notification, Meta, ColumnDef, SyncStatus, SyncStatusRun } from "./types";
+import { progressOf } from "./types";
 import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible, setDisplayTimeZone } from "./types";
 import {
   SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
@@ -675,6 +676,13 @@ function SyncLogsPage() {
   const columns: ColumnDef<LogRow>[] = tab === "runs"
     ? [
         { key: "entity", label: "Entity" },
+        { key: "progress", label: "Progress", render: (r) => {
+          const pct = progressOf(r as unknown as SyncStatusRun);
+          return <span className="inline-progress">
+            <span className="inline-progress-bar"><span style={{ width: `${pct ?? 0}%` }} /></span>
+            <span>{pct == null ? "—" : `${pct}%`}</span>
+          </span>;
+        } },
         { key: "status", label: "Status", render: (r) => <span className={`chip ${String(r.status)}`}>{String(r.status ?? "—")}</span> },
         { key: "pages_fetched", label: "Pages" },
         { key: "records_seen", label: "Records" },
@@ -709,6 +717,20 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
   const { data, error, loading, reload } = useLoad(() => api<Meta>("/meta"), []);
   const [syncing, setSyncing] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const poll = () => api<SyncStatus>("/sync/status")
+      .then((status) => {
+        if (!alive) return;
+        setSyncStatus(status);
+        if (!status.running) reload();
+      })
+      .catch(() => undefined);
+    void poll();
+    const timer = window.setInterval(poll, 2000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [reload]);
   async function sync() {
     setSyncing(true); setMsg(null);
     try {
@@ -744,8 +766,29 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
         {Object.entries(data.counts).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
       </dl></Card>
       {user.role === "super_admin" && (
-        <Card title="Synchronise now" actions={<button className="btn primary" disabled={syncing || data.syncRunning} onClick={sync}>{syncing ? <><span className="spinner small" /> Syncing…</> : "Run sync"}</button>}>
+        <Card title="Synchronise now" actions={<button className="btn primary" disabled={syncing || data.syncRunning || syncStatus?.running} onClick={sync}>
+          {syncing || syncStatus?.running ? <><span className="spinner small" /> Syncing…</> : "Run sync"}
+        </button>}>
           <p className="muted">Pulls opportunities, items, products and groups from Current RMS. Read-only — nothing is written back.</p>
+          {syncStatus?.runs.map((run) => {
+            const pct = progressOf(run);
+            return (
+              <div className="sync-progress-row" key={run.entity}>
+                <span className="sync-progress-label">
+                  <strong>{run.entity}</strong>
+                  <span className="muted">
+                    {run.status === "running"
+                      ? `${run.pages_fetched}${run.total_pages ? ` / ${run.total_pages}` : ""} pages · ${run.records_seen}${run.total_records ? ` / ${run.total_records}` : ""} records`
+                      : run.status}
+                  </span>
+                </span>
+                <span className="sync-progress-bar">
+                  <span style={{ width: `${pct ?? 0}%` }} className={run.status === "error" ? "error" : ""} />
+                </span>
+                <strong className="sync-progress-pct">{pct == null ? "—" : `${pct}%`}</strong>
+              </div>
+            );
+          })}
           {msg && <p className="note">{msg}</p>}
         </Card>
       )}

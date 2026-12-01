@@ -165,13 +165,15 @@ export async function runSync(options: SyncOptions = {}): Promise<SyncResult> {
     let records = 0;
     let pages = 0;
     try {
-      records = await syncEntity(client, entity, maxPages, (page, count) => {
+      records = await syncEntity(client, entity, maxPages, (page, count, totalRows, perPage) => {
         pages = Math.max(pages, page);
-        // Stream progress into sync_runs so the Logs page shows a long pull
-        // moving in real time instead of a blank "running" row for minutes.
+        const totalPages = totalRows && perPage
+          ? Math.ceil(totalRows / perPage)
+          : totalRows ?? null;
+        // Stream progress into sync_runs so the UI can show a real percentage.
         run(
-          "UPDATE sync_runs SET pages_fetched = ?, records_seen = ? WHERE id = ?",
-          [pages, count, runId],
+          "UPDATE sync_runs SET pages_fetched = ?, records_seen = ?, total_pages = ?, total_records = ? WHERE id = ?",
+          [pages, count, totalPages, totalRows ?? null, runId],
         );
         options.onProgress?.({ entity, page, records: count });
       });
@@ -230,56 +232,56 @@ async function syncEntity(
   client: CurrentRmsClient,
   entity: SyncEntity,
   maxPages: number,
-  onpage: (page: number, records: number) => void,
+  onpage: (page: number, records: number, totalRows?: number | null, perPage?: number) => void,
 ): Promise<number> {
   const syncedAt = new Date().toISOString();
   let count = 0;
 
   switch (entity) {
     case "product_groups": {
-      for await (const { record, page } of client.paginateProductGroups(
+      for await (const { record, page, totalRows, perPage } of client.paginateProductGroups(
         { filterMode: "all" },
         maxPages,
       )) {
         saveProductGroup(record, syncedAt);
         count++;
-        onpage(page, count);
+        onpage(page, count, totalRows, perPage);
       }
       return count;
     }
 
     case "members": {
-      for await (const { record, page } of client.paginateMembers(
+      for await (const { record, page, totalRows, perPage } of client.paginateMembers(
         { filterMode: "all" },
         maxPages,
       )) {
         saveMember(record, syncedAt);
         count++;
-        onpage(page, count);
+        onpage(page, count, totalRows, perPage);
       }
       return count;
     }
 
     case "products": {
-      for await (const { record, page } of client.paginateProducts(
+      for await (const { record, page, totalRows, perPage } of client.paginateProducts(
         { filterMode: "all" },
         maxPages,
       )) {
         saveProduct(record, syncedAt);
         count++;
-        onpage(page, count);
+        onpage(page, count, totalRows, perPage);
       }
       return count;
     }
 
     case "projects": {
-      for await (const { record, page } of client.paginateProjects(
+      for await (const { record, page, totalRows, perPage } of client.paginateProjects(
         { filterMode: "all" },
         maxPages,
       )) {
         saveProject(record, syncedAt);
         count++;
-        onpage(page, count);
+        onpage(page, count, totalRows, perPage);
       }
       return count;
     }
@@ -290,13 +292,13 @@ async function syncEntity(
       // `starts_at_gteq` pushes the 2-month window into the API itself — the
       // filter is verified against the official Ransack predicate list.
       const from = windowStart().toISOString();
-      for await (const { record, page } of client.paginateOpportunities(
+      for await (const { record, page, totalRows, perPage } of client.paginateOpportunities(
         { filterMode: "all", filters: { starts_at_gteq: from, state_in: [2, 3] }, include: ["member", "owner", "project"] },
         maxPages,
       )) {
         saveOpportunity(record, syncedAt);
         count++;
-        onpage(page, count);
+        onpage(page, count, totalRows, perPage);
       }
       return count;
     }
@@ -328,20 +330,20 @@ async function syncEntity(
           [syncedAt, oppId],
         );
         count += items.length;
-        onpage(i + 1, count);
+        onpage(i + 1, count, targets.length, 1);
       }
       rebuildProductUsage();
       return count;
     }
 
     case "activities": {
-      for await (const { record, page } of client.paginateActivities(
+      for await (const { record, page, totalRows, perPage } of client.paginateActivities(
         { filterMode: "all" },
         maxPages,
       )) {
         saveActivity(record, syncedAt);
         count++;
-        onpage(page, count);
+        onpage(page, count, totalRows, perPage);
       }
       return count;
     }

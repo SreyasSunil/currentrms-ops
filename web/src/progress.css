@@ -1,0 +1,13 @@
+/* Sync progress indicators */
+.sync-progress-row { display: grid; grid-template-columns: minmax(180px, 1.4fr) 2fr 52px; gap: 10px; align-items: center; padding: 7px 0; }
+.sync-progress-label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; min-width: 0; }
+.sync-progress-label strong { font-size: 12px; text-transform: capitalize; }
+.sync-progress-label .muted { font-variant-numeric: tabular-nums; }
+.sync-progress-bar, .inline-progress-bar { display: block; height: 7px; border-radius: 999px; background: #e2e8f0; overflow: hidden; }
+.sync-progress-bar > span, .inline-progress-bar > span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #2563eb, #60a5fa); transition: width .35s ease; }
+.sync-progress-bar > span.error { background: #dc2626; }
+.sync-progress-pct { font-size: 12px; text-align: right; font-variant-numeric: tabular-nums; }
+.inline-progress { display: inline-flex; align-items: center; gap: 7px; font-size: 11px; font-variant-numeric: tabular-nums; }
+.inline-progress-bar { width: 70px; height: 6px; }
+[data-theme="dark"] .sync-progress-bar, [data-theme="dark"] .inline-progress-bar { background: #24324a; }
+@media (max-width: 700px) { .sync-progress-row { grid-template-columns: 1fr 60px; } .sync-progress-bar { display: none; } }

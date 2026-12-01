@@ -111,7 +111,9 @@ export class CurrentRmsClient {
     path: string,
     opts: PageOptions = {},
     maxPages = 100,
-  ): AsyncGenerator<{ record: T; page: number; index: number }> {
+  ): AsyncGenerator<{
+    record: T; page: number; index: number; totalRows: number | null; perPage: number;
+  }> {
     let page = 1;
     let totalRows: number | null = null;
     let fetched = 0;
@@ -129,7 +131,10 @@ export class CurrentRmsClient {
 
       for (let i = 0; i < items.length; i++) {
         fetched++;
-        yield { record: items[i], page, index: i };
+        yield {
+          record: items[i], page, index: i, totalRows,
+          perPage: Number(meta?.per_page ?? opts.perPage ?? MAX_PER_PAGE),
+        };
       }
 
       // Stop when the page is empty or we have seen every row the API says

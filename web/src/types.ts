@@ -32,6 +32,21 @@ export interface Meta {
   counts: Record<string, number>;
 }
 
+export interface SyncStatusRun {
+  entity: string; status: string; started_at: string; finished_at: string | null;
+  pages_fetched: number; records_seen: number; records_upserted: number;
+  total_pages: number | null; total_records: number | null;
+  duration_ms: number | null; error_message: string | null; percent: number | null;
+}
+export interface SyncStatus { running: boolean; runs: SyncStatusRun[] }
+
+export function progressOf(run: Pick<SyncStatusRun, "percent" | "pages_fetched" | "total_pages" | "records_seen" | "total_records">): number | null {
+  if (run.percent != null) return run.percent;
+  if (run.total_pages && run.total_pages > 0) return Math.min(100, Math.round((run.pages_fetched / run.total_pages) * 100));
+  if (run.total_records && run.total_records > 0) return Math.min(100, Math.round((run.records_seen / run.total_records) * 100));
+  return null;
+}
+
 export interface TreeProduct {
   id: number; name: string; quantity: number | null; chargeTotal: number | null;
   productGroupId: number | null; productGroupName: string | null;
