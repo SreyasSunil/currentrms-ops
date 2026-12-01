@@ -20,15 +20,18 @@ export interface NotificationEntry {
   body?: string | null;
   ruleId?: number | null;
   opportunityId?: number | null;
+  /** Every opportunity the notification is about, so it can be scoped per user. */
+  opportunityIds?: number[] | null;
 }
 
 export function insertNotification(entry: NotificationEntry): number {
   const res = run(
-    `INSERT INTO notifications (rule_id, opportunity_id, type, title, body, read, created_at)
-     VALUES (?, ?, ?, ?, ?, 0, ?)`,
+    `INSERT INTO notifications (rule_id, opportunity_id, opportunity_ids, type, title, body, read, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
     [
       entry.ruleId ?? null,
       entry.opportunityId ?? null,
+      entry.opportunityIds ? JSON.stringify(entry.opportunityIds) : null,
       entry.type,
       entry.title,
       entry.body ?? null,

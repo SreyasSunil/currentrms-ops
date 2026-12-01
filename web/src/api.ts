@@ -5,7 +5,19 @@ export interface AuthUser {
   id: number; email: string; name: string | null; avatarUrl: string | null;
   provider: string; role: "super_admin" | "admin" | "viewer"; status: string;
   customRoleId: number | null;
+  /** Effective permissions (custom role or built-in). Server-enforced; UI hints only. */
+  permissions?: {
+    valueVisibility: boolean; quotationVisibility: boolean;
+    productGroupIds: number[] | null; manageRules: boolean;
+  };
 }
+
+/** May trigger syncs, run rules and delete notifications. */
+export const canManage = (u?: AuthUser | null): boolean =>
+  u?.role === "super_admin" || Boolean(u?.permissions?.manageRules);
+/** May see monetary values. */
+export const canSeeValues = (u?: AuthUser | null): boolean =>
+  u?.role === "super_admin" || Boolean(u?.permissions?.valueVisibility);
 
 const TOKEN_KEY = "currentrms.token";
 export const getToken = () => localStorage.getItem(TOKEN_KEY);
@@ -14,9 +26,30 @@ export const setToken = (token: string | null) => {
   else localStorage.removeItem(TOKEN_KEY);
 };
 
+/**
+ * Clerk session tokens live ~60 s, so a token saved once at sign-in expires
+ * within a minute and every later request got 401 (→ sudden sign-out). When
+ * signed in with Clerk, ClerkGate registers Clerk's getToken here: it returns
+ * the cached token and refreshes it before expiry. Local sign-in has no provider
+ * and keeps using its long-lived stored token.
+ */
+type TokenProvider = (opts?: { skipCache?: boolean }) => Promise<string | null>;
+let tokenProvider: TokenProvider | null = null;
+export function setTokenProvider(provider: TokenProvider | null): void { tokenProvider = provider; }
+
+async function currentToken(skipCache = false): Promise<string | null> {
+  if (!tokenProvider) return getToken();
+  try {
+    const fresh = await tokenProvider(skipCache ? { skipCache: true } : undefined);
+    if (fresh) setToken(fresh); // keep storage in sync for code that reads it directly
+    return fresh;
+  } catch {
+    return getToken();
+  }
+}
+
 export async function api<T = unknown>(path: string, init?: RequestInit): Promise<T> {
-  const token = getToken();
-  const res = await fetch(`${BASE}${path}`, {
+  const send = (token: string | null) => fetch(`${BASE}${path}`, {
     ...init,
     headers: {
       "Content-Type": "application/json",
@@ -24,6 +57,12 @@ export async function api<T = unknown>(path: string, init?: RequestInit): Promis
       ...(init?.headers ?? {}),
     },
   });
+  let res = await send(await currentToken());
+  // One retry with a forced-fresh token before treating the session as over
+  // (covers a token that expired between fetching it and the server checking it).
+  if (res.status === 401 && tokenProvider && !path.startsWith("/auth/")) {
+    res = await send(await currentToken(true));
+  }
   const text = await res.text();
   let body: unknown = null;
   if (text) {

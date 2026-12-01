@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
-import { api, post, put, del, type AuthUser } from "./api";
+import { useCallback, useEffect, useState } from "react";
+import { api, post, put, del, canManage, type AuthUser } from "./api";
 import { dateTime } from "./types";
 import { Busy, SkeletonList, SkeletonText, SkeletonDrawer } from "./Skeleton";
 import Drawer from "./Drawer";
 import DateRange from "./DateRange";
-import ProductGroupsView from "./ProductGroupsView";
+import { DetailView, type OpportunityDetail } from "./OpportunityDetail";
+import { GlobalItemsCoverageNote } from "./CoverageNote";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -16,43 +17,7 @@ interface Rule {
   conditions: unknown;
 }
 interface ProductGroup { id: number; name: string; product_count: number }
-interface TreeProduct {
-  id: number; name: string; quantity: number | null; chargeTotal: number | null;
-  productGroupId: number | null; productGroupName: string | null; kind: "product" | "note";
-  titleGroup: string;
-}
-interface Detail {
-  opportunity: {
-    id: number; number: string | null; subject: string | null;
-    member_name: string | null; starts_at: string | null; state_name: string | null;
-    charge_total: number | null;
-  };
-  itemsFetched: boolean;
-  groups: {
-    tree: TitleGroup[]; byProductGroup: ProductGroupSummary[];
-    totals: { products: number; notes: number; titleGroups: number; chargeTotal: number };
-  };
-}
-interface TitleGroup {
-  id: number | null; title: string; path: string; depth: number;
-  children: TitleGroup[]; products: TreeProduct[];
-}
-interface ProductGroupSummary {
-  productGroupId: number | null; name: string;
-  products: TreeProduct[]; chargeTotal: number;
-}
-interface Detail {
-  opportunity: {
-    id: number; number: string | null; subject: string | null;
-    member_name: string | null; starts_at: string | null; state_name: string | null;
-    charge_total: number | null;
-  };
-  itemsFetched: boolean;
-  groups: {
-    tree: TitleGroup[]; byProductGroup: ProductGroupSummary[];
-    totals: { products: number; notes: number; titleGroups: number; chargeTotal: number };
-  };
-}
+type Detail = OpportunityDetail;
 interface DetailPage {
   results: Detail[];
   pagination: { page: number; pageSize: number; total: number; pages: number };
@@ -100,11 +65,6 @@ const TEMPLATES = [
   },
 ];
 
-const date = (v: string | null) => {
-  if (!v) return "—";
-  const d = new Date(v);
-  return Number.isNaN(d.getTime()) ? String(v) : d.toLocaleDateString();
-};
 const ago = (v: string | null) => {
   if (!v) return "never";
   const mins = Math.round((Date.now() - new Date(v).getTime()) / 60000);
@@ -117,71 +77,6 @@ const ago = (v: string | null) => {
 // ---------------------------------------------------------------------------
 // Result drill-down
 // ---------------------------------------------------------------------------
-function TitleTree({ groups, depth = 0 }: { groups: TitleGroup[]; depth?: number }) {
-  if (!groups.length) return <p className="muted">No title groups recorded.</p>;
-  return (
-    <div className="title-tree">
-      {groups.map((g, i) => (
-        <div key={`${g.path}-${i}`} className="title-node" style={{ marginLeft: depth * 16 }}>
-          <div className="title-head">
-            <span className="title-icon">{depth === 0 ? "▤" : "▸"}</span>
-            <strong>{g.title}</strong>
-            <span className="muted">{g.products.length} product{g.products.length === 1 ? "" : "s"}</span>
-          </div>
-          {g.products.length > 0 && (
-            <ul className="product-list">
-              {g.products.map((p) => (
-                <li key={p.id}>
-                  <span className="product-name">{p.name}</span>
-                  <span className="muted">{p.quantity != null ? `× ${p.quantity}` : ""}</span>
-                  <span className="group-chip">{p.productGroupName ?? "Unassigned"}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {g.children.length > 0 && <TitleTree groups={g.children} depth={depth + 1} />}
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function DetailView({ detail, user }: { detail: Detail; user: AuthUser }) {
-  const [tab, setTab] = useState<"titles" | "groups">("titles");
-  const o = detail.opportunity;
-  return (
-    <div className="detail-panel">
-      <div className="detail-head">
-        <div>
-          <code>{o.number ?? ((user.role === "super_admin" || user.role === "admin") ? `#${o.id}` : "—")}</code>
-          <h3>{o.subject ?? "Untitled job"}</h3>
-          <p className="muted">{o.member_name ?? "Unknown customer"} · {date(o.starts_at)} · {o.state_name ?? "Unknown stage"}</p>
-        </div>
-      </div>
-      {!detail.itemsFetched ? (
-        <p className="note">Line items have not been fetched for this job yet. Run a sync to see its products.</p>
-      ) : (
-        <>
-          <div className="detail-tabs">
-            <button className={`btn small ${tab === "titles" ? "active" : ""}`} onClick={() => setTab("titles")}>
-              By title group ({detail.groups.totals.titleGroups})
-            </button>
-            <button className={`btn small ${tab === "groups" ? "active" : ""}`} onClick={() => setTab("groups")}>
-              By product group ({detail.groups.byProductGroup.length})
-            </button>
-          </div>
-          {tab === "titles" ? <TitleTree groups={detail.groups.tree} /> : (
-            <ProductGroupsView groups={detail.groups.byProductGroup} />
-          )}
-          {detail.groups.totals.notes > 0 && (
-            <p className="note">{detail.groups.totals.notes} text/note line{detail.groups.totals.notes === 1 ? "" : "s"} omitted from product totals.</p>
-          )}
-        </>
-      )}
-    </div>
-  );
-}
-
 function RuleResults({ rule, onClose, user }: {
   rule: Rule; onClose: () => void; user: AuthUser;
 }) {
@@ -316,7 +211,8 @@ function useLoader<T>(loader: () => Promise<T>, deps: unknown[]) {
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, nonce]);
-  return { data, error, loading, reload: () => setNonce((n) => n + 1) };
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  return { data, error, loading, reload };
 }
 
 // ---------------------------------------------------------------------------
@@ -504,6 +400,7 @@ export default function RulesPage({ user }: { user: AuthUser }) {
 
   return (
     <div className="stack">
+      <GlobalItemsCoverageNote />
       <div className="card">
         <div className="card-head"><h2>Ready-made checks</h2><span className="muted">One click — no setup needed</span></div>
         <div className="card-body">
@@ -535,9 +432,11 @@ export default function RulesPage({ user }: { user: AuthUser }) {
       <div className="card">
         <div className="card-head">
           <h2>Your monitoring rules</h2>
-          <button className="btn primary" disabled={busy} onClick={evaluateAll}>
-            <Busy busy={busy} busyLabel="Evaluating…">Run all rules</Busy>
-          </button>
+          {canManage(user) && (
+            <button className="btn primary" disabled={busy} onClick={evaluateAll}>
+              <Busy busy={busy} busyLabel="Evaluating…">Run all rules</Busy>
+            </button>
+          )}
         </div>
         <div className="card-body">
           {loading ? <SkeletonList rows={3} /> : error ? <p className="error-box">{error}</p> :
@@ -557,9 +456,11 @@ export default function RulesPage({ user }: { user: AuthUser }) {
                       </div>
                     </div>
                     <div className="rule-actions">
-                      <button className="btn small" onClick={() => run(r)} disabled={busy}>
-                        <Busy busy={runningId === r.id} busyLabel="Running…">Run</Busy>
-                      </button>
+                      {canManage(user) && (
+                        <button className="btn small" onClick={() => run(r)} disabled={busy}>
+                          <Busy busy={runningId === r.id} busyLabel="Running…">Run</Busy>
+                        </button>
+                      )}
                       <button className="btn small primary" onClick={() => setActiveRule(r)}>View results</button>
                       <button className="btn small" onClick={async () => { await put(`/rules/${r.id}`, { ...r, active: !r.active }); reload(); }}>
                         {r.active ? "Disable" : "Enable"}

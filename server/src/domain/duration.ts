@@ -111,21 +111,32 @@ export function durationHours(ms: number | null): number | null {
 // ---------------------------------------------------------------------------
 
 /** Resolve the operating timezone: explicit config, else system zone. */
+// Routes call this per row; validating a zone builds an Intl formatter, so
+// remember the zones already known to be valid.
+const validZones = new Set<string>();
 export function resolveTimeZone(configured?: string | null): string {
   if (configured) {
+    if (validZones.has(configured)) return configured;
     try {
       new Intl.DateTimeFormat("en-GB", { timeZone: configured });
+      validZones.add(configured);
       return configured;
     } catch {
       /* fall through to system zone */
     }
   }
-  try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-  } catch {
-    return "UTC";
+  // The system zone can't change while the process runs; looking it up costs
+  // ~75µs, which adds seconds when called once per row.
+  if (systemZone === null) {
+    try {
+      systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    } catch {
+      systemZone = "UTC";
+    }
   }
+  return systemZone;
 }
+let systemZone: string | null = null;
 
 interface DateParts {
   year: number;
@@ -144,17 +155,29 @@ interface DetailedParts extends DateParts {
   second: number;
 }
 
+// Building an Intl.DateTimeFormat is expensive (~80µs); list endpoints call this
+// once per row, so one formatter per timezone is cached and reused.
+const zoneFormatters = new Map<string, Intl.DateTimeFormat>();
+function zoneFormatter(timeZone: string): Intl.DateTimeFormat {
+  let fmt = zoneFormatters.get(timeZone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    });
+    zoneFormatters.set(timeZone, fmt);
+  }
+  return fmt;
+}
+
 function partsInZoneDetailed(date: Date, timeZone: string): DetailedParts {
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
+  const fmt = zoneFormatter(timeZone);
   // en-CA yields `YYYY-MM-DD, HH:MM:SS` (or with a T, depending on ICU).
   const parts = fmt.formatToParts(date);
   const pick = (type: string) =>
@@ -170,9 +193,21 @@ function partsInZoneDetailed(date: Date, timeZone: string): DetailedParts {
 }
 
 /** `YYYY-MM-DD` for an instant in the operating timezone. */
+// Every real UTC offset (and DST switch) is a whole multiple of 15 minutes, so
+// all instants inside the same UTC 15-minute slot share one local calendar day.
+// Caching by slot makes per-row day checks on 30k+ jobs cheap (Intl is ~10µs/call).
+const DAY_SLOT_MS = 15 * 60_000;
+const dayCache = new Map<string, string>();
 export function calendarDay(date: Date, timeZone: string): string {
+  const slot = Math.floor(date.getTime() / DAY_SLOT_MS);
+  const key = `${timeZone}|${slot}`;
+  const hit = dayCache.get(key);
+  if (hit !== undefined) return hit;
   const p = partsInZone(date, timeZone);
-  return `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+  const day = `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
+  if (dayCache.size > 200_000) dayCache.clear(); // bounded; refills on demand
+  dayCache.set(key, day);
+  return day;
 }
 
 /** Midnight (00:00) of a `YYYY-MM-DD` day, as an instant. */

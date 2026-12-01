@@ -19,6 +19,8 @@ import { CrmApiError } from "../crm/errors.js";
 import type { SyncEntity } from "../crm/types.js";
 import { all, get, run, transaction, getSetting, setSetting } from "../db/index.js";
 import { insertNotification } from "../db/notifications.js";
+import { evaluateAllRulesFresh } from "../monitoring/rules.js";
+import { resolveTimeZone } from "../domain/duration.js";
 import {
   countRows,
   finishSyncRun,
@@ -60,6 +62,7 @@ export interface EntityResult {
 }
 
 export interface SyncResult {
+  mode: "recent" | "backfill";
   startedAt: string;
   finishedAt: string;
   durationMs: number;
@@ -132,6 +135,11 @@ function prepareLocalData(): void {
   const from = windowStart(config.sync.historyMonths).toISOString();
   run('DELETE FROM opportunity_items WHERE opportunity_id IN (SELECT id FROM opportunities WHERE starts_at < ? OR state IN (0, 1))', [from]);
   run('DELETE FROM opportunities WHERE starts_at < ? OR state IN (0, 1)', [from]);
+  // One-time: start change detection for items fetched before items_synced_at existed.
+  if (getSetting('items_synced_at_v1') !== '1') {
+    run('UPDATE opportunities SET items_synced_at = last_seen_at WHERE items_fetched = 1 AND items_synced_at IS NULL');
+    setSetting('items_synced_at_v1', '1');
+  }
   if (getSetting('item_resolution_v2') !== '1') {
     run('DELETE FROM opportunity_items');
     run('UPDATE opportunities SET items_fetched = 0');
@@ -155,17 +163,111 @@ export function rebuildProductUsage(): void {
   });
 }
 
-/** Run a full synchronisation. */
+/** Thrown when a sync is requested while another one is still running. */
+export class SyncBusyError extends Error {
+  constructor() { super("A synchronisation is already running."); }
+}
+
+/**
+ * Months of history the last completed backfill covered. A backfill that
+ * finished before this was tracked counts as 0, so raising HISTORY_MONTHS (or
+ * upgrading from a build that only kept 12 months) triggers a new backfill.
+ */
+function backfilledMonths(): number {
+  const n = Number(getSetting("history_backfilled_months") ?? 0);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/** True when the local store does not yet hold the configured history window. */
+export function backfillNeeded(): boolean {
+  return backfilledMonths() < config.sync.historyMonths;
+}
+
+/**
+ * Mark runs left as "running" by a previous process (crash, restart, tsx
+ * watch reload) as interrupted, so progress and status stay truthful.
+ */
+export function markInterruptedRuns(): number {
+  return run(
+    `UPDATE sync_runs SET status = 'interrupted', finished_at = ?,
+            error_message = COALESCE(error_message, 'Interrupted: the server stopped before this run finished.')
+      WHERE status = 'running'`,
+    [new Date().toISOString()],
+  ).changes;
+}
+
+/** Re-evaluate every active rule against the full local data set. */
+export function evaluateRulesAfterSync(): void {
+  try {
+    const results = evaluateAllRulesFresh({ timeZone: resolveTimeZone(config.crm.timeZone), now: new Date() });
+    console.log(`[rules] evaluated ${results.length} rule(s) after sync`);
+  } catch (err) {
+    console.error("[rules] evaluation after sync failed:", err instanceof Error ? err.message : err);
+    insertNotification({
+      type: "sync_error",
+      title: "Monitoring rules could not be evaluated",
+      body: err instanceof Error ? err.message : String(err),
+    });
+  }
+}
+
+/**
+ * Run a full synchronisation. Only one run can be in flight at a time, whether
+ * it was started by the scheduler, the API or the CLI.
+ */
 export async function runSync(options: SyncOptions = {}): Promise<SyncResult> {
+  if (running) throw new SyncBusyError();
+  running = true;
+  try {
+    return await runSyncLocked(options);
+  } finally {
+    running = false;
+  }
+}
+
+/**
+ * Start a sync in the background. Returns false when one is already running.
+ * Errors are recorded as notifications instead of being thrown.
+ */
+export function startSync(options: SyncOptions = {}): boolean {
+  if (running) return false;
+  void runSync(options)
+    .then(reportResult)
+    .catch((err) => {
+      if (err instanceof SyncBusyError) return;
+      console.error("[sync] run failed:", err instanceof Error ? err.message : err);
+      insertNotification({
+        type: "sync_error",
+        title: "Synchronisation failed",
+        body: err instanceof Error ? err.message : String(err),
+      });
+    });
+  return true;
+}
+
+function reportResult(result: SyncResult): void {
+  const failed = result.entities.filter((e) => e.status === "error");
+  console.log(
+    `[sync] ${result.mode} ${result.status} in ${result.durationMs}ms — ` +
+      result.entities.map((e) => `${e.entity}=${e.records}`).join(", "),
+  );
+  if (failed.length) {
+    insertNotification({
+      type: "sync_error",
+      title: "Synchronisation completed with errors",
+      body: failed.map((f) => `${f.entity}: ${f.error}`).join("\n").slice(0, 500),
+    });
+  }
+}
+
+async function runSyncLocked(options: SyncOptions): Promise<SyncResult> {
   prepareLocalData();
   const startedAt = new Date();
   const client = options.client ?? createClient();
-  const maxPages = options.maxPages ?? config.sync.maxPages;
-  const mode = options.mode ?? (
-    !getSetting("history_backfilled_at") && countRows("opportunities") === 0
-      ? "backfill"
-      : "recent"
-  );
+  const mode = options.mode ?? (backfillNeeded() ? "backfill" : "recent");
+  // A backfill walks the whole history window, so allow far more pages than a
+  // routine run; SYNC_MAX_PAGES stays the cap for routine syncs.
+  const maxPages = options.maxPages ?? (mode === "backfill" ? Math.max(config.sync.maxPages, 5000) : config.sync.maxPages);
   const windowMonths = mode === "backfill" ? config.sync.historyMonths : config.sync.lookbackMonths;
   const wanted = new Set<SyncEntity>(options.entities ?? SYNC_ORDER);
   const ordered = SYNC_ORDER.filter((e) => wanted.has(e));
@@ -226,6 +328,7 @@ export async function runSync(options: SyncOptions = {}): Promise<SyncResult> {
     failed.length === 0 ? "success" : failed.length === results.length ? "error" : "partial";
 
   const syncResult: SyncResult = {
+    mode,
     startedAt: startedAt.toISOString(),
     finishedAt: finishedAt.toISOString(),
     durationMs: finishedAt.getTime() - startedAt.getTime(),
@@ -235,8 +338,17 @@ export async function runSync(options: SyncOptions = {}): Promise<SyncResult> {
 
   if (status === "success") {
     setLastSuccess(syncResult.finishedAt);
-    if (mode === "backfill") setSetting("history_backfilled_at", syncResult.finishedAt);
+    if (mode === "backfill") {
+      setSetting("history_backfilled_at", syncResult.finishedAt);
+      setSetting("history_backfilled_months", String(windowMonths));
+    }
   }
+
+  // Monitoring only works if rules run on their own: re-evaluate whenever the
+  // opportunity data or its line items were refreshed.
+  const refreshed = results.some((r) =>
+    (r.entity === "opportunities" || r.entity === "opportunity_items") && r.status === "success");
+  if (refreshed) evaluateRulesAfterSync();
 
   return syncResult;
 }
@@ -320,13 +432,17 @@ async function syncEntity(
 
     case "opportunity_items": {
       // V2.1 keeps items off the list endpoint, so fetch them per opportunity.
-      // Incremental: only Work Orders / not-yet-started jobs that are new or
-      // changed since the last sync. Keeps ongoing API volume small.
+      // Every stored opportunity needs its items: department isolation and
+      // product rules both depend on them. Incremental: only opportunities that
+      // are new or changed since their items were last read. Newest first, and
+      // capped per run (SYNC_ITEMS_PER_RUN) so the first catch-up of thousands
+      // of jobs is spread across runs instead of blocking syncs for hours.
       const targets = all<{ id: number }>(
         `SELECT id FROM opportunities
-          WHERE starts_at >= ? AND (is_work_order = 1 OR starts_at >= ?) AND (items_fetched = 0 OR crm_updated_at > last_seen_at)
-          ORDER BY id`,
-        [windowStart(windowMonths).toISOString(), new Date().toISOString()],
+          WHERE items_fetched = 0 OR (items_synced_at IS NOT NULL AND crm_updated_at > items_synced_at)
+          ORDER BY starts_at DESC
+          LIMIT ?`,
+        [config.sync.itemsPerRun],
       );
       for (let i = 0; i < targets.length; i++) {
         const oppId = targets[i].id;
@@ -340,9 +456,11 @@ async function syncEntity(
         // Record that we *asked*, even when the answer was "no items" —
         // without this, product conditions could not tell an empty quote from
         // one whose items were never fetched.
+        // items_synced_at (not last_seen_at, which every opportunity upsert
+        // overwrites) is what change detection compares crm_updated_at with.
         run(
-          "UPDATE opportunities SET items_fetched = 1, last_seen_at = ? WHERE id = ?",
-          [syncedAt, oppId],
+          "UPDATE opportunities SET items_fetched = 1, items_synced_at = ? WHERE id = ?",
+          [new Date().toISOString(), oppId],
         );
         count += items.length;
         onpage(i + 1, i + 1, targets.length, 1);
@@ -403,32 +521,10 @@ export function startScheduler(intervalMinutes = config.sync.intervalMinutes): v
   if (timer) return;
   const ms = Math.max(1, intervalMinutes) * 60_000;
   const tick = async () => {
+    // Skip (don't queue) a tick while any run — scheduled or manual — is in
+    // flight, so a slow API never piles up concurrent requests.
     if (running || !hasCredentials()) return;
-    running = true;
-    try {
-      const result = await runSync();
-      const failed = result.entities.filter((e) => e.status === "error");
-      console.log(
-        `[sync] ${result.status} in ${result.durationMs}ms — ` +
-          result.entities.map((e) => `${e.entity}=${e.records}`).join(", "),
-      );
-      if (failed.length) {
-        insertNotification({
-          type: "sync_error",
-          title: "Synchronisation completed with errors",
-          body: failed.map((f) => `${f.entity}: ${f.error}`).join("\n").slice(0, 500),
-        });
-      }
-    } catch (err) {
-      console.error("[sync] run failed:", err instanceof Error ? err.message : err);
-      insertNotification({
-        type: "sync_error",
-        title: "Synchronisation failed",
-        body: err instanceof Error ? err.message : String(err),
-      });
-    } finally {
-      running = false;
-    }
+    startSync();
   };
 
   timer = setInterval(tick, ms);

@@ -15,14 +15,17 @@ import { config } from "./config.js";
 import { getDb } from "./db/index.js";
 import { createApiRouter } from "./api/routes.js";
 import { createAuthRouter } from "./api/authRoutes.js";
-import { attachUser, requireAuth, hidePrices, bootstrapSuperAdmin } from "./auth/index.js";
-import { startScheduler, rebuildProductUsage } from "./sync/engine.js";
+import { attachUser, requireAuth, hidePrices, bootstrapSuperAdmin, normalizeStoredRoles } from "./auth/index.js";
+import { startScheduler, rebuildProductUsage, markInterruptedRuns } from "./sync/engine.js";
 import { seedDefaultRules } from "./monitoring/rules.js";
 
 // Ensure the schema exists before serving any request.
 getDb();
+const interrupted = markInterruptedRuns();
+if (interrupted) console.log(`[sync] marked ${interrupted} unfinished run(s) from a previous process as interrupted`);
 rebuildProductUsage();
 bootstrapSuperAdmin();
+normalizeStoredRoles();
 seedDefaultRules();
 
 const app = express();

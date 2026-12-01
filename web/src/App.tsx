@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { api, post, del, getToken, setToken, type AuthUser } from "./api";
+import { api, post, del, getToken, setToken, canManage, canSeeValues, type AuthUser } from "./api";
 const RulesPage = lazy(() => import("./RulesPage"));
 const AdminPage = lazy(() => import("./AdminPage"));
 const Login = lazy(() => import("./Login"));
@@ -12,8 +12,10 @@ import { DataTable, apiPageSize } from "./DataTable";
 import DateRange from "./DateRange";
 import MultiSelect from "./MultiSelect";
 import Toggle from "./Toggle";
-import type { Opportunity, Page, Notification, Meta, ColumnDef, SyncStatus, SyncStatusRun } from "./types";
+import type { Opportunity, Page, Notification, Meta, ColumnDef, SyncStatus, SyncStatusRun, ItemsCoverage } from "./types";
 import { progressOf } from "./types";
+import { ItemsCoverageNote, GlobalItemsCoverageNote } from "./CoverageNote";
+import OpportunityDrawer from "./OpportunityDetail";
 import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible, setDisplayTimeZone } from "./types";
 import {
   SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
@@ -51,8 +53,13 @@ function appendSort(qs: URLSearchParams, sort: SortState) {
   qs.set("sort", apiSort(sort.key));
   qs.set("order", sort.dir ?? "asc");
 }
+/** List default until the user sorts a column: upcoming jobs first, then the most recent past ones. */
+const UPCOMING_FIRST: SortState = { key: null, dir: null };
+function appendListSort(qs: URLSearchParams, sort: SortState) {
+  if (sort.key == null || sort.dir == null) qs.set("sort", "upcoming");
+  else appendSort(qs, sort);
+}
 
-const COLORS = ["#2563eb", "#16a34a", "#f59e0b", "#dc2626", "#7c3aed", "#0891b2", "#db2777"];
 
 // ---------------------------------------------------------------------------
 // Shared UI
@@ -76,12 +83,6 @@ function Empty({ text, hint }: { text: string; hint?: string }) {
   return <div className="empty"><div className="empty-icon">◌</div><p>{text}</p>{hint && <small>{hint}</small>}</div>;
 }
 function ErrorBox({ message }: { message: string }) { return <div className="error-box">⚠ {message}</div>; }
-function StatusDot({ status }: { status: number | null }) {
-  const cls = status === 50 || status === 60 || status === 70 ? "red"
-    : status === 1 || status === 5 ? "amber"
-    : status === 20 || status === 40 ? "green" : "grey";
-  return <span className={`dot ${cls}`} title={`Status ${status ?? "?"}`} />;
-}
 /** Columns shared by Opportunities / Work Orders / Upcoming Jobs. */
 function opportunityColumns(user?: AuthUser): ColumnDef<Opportunity>[] {
   const isAdmin = user?.role === "super_admin" || user?.role === "admin";
@@ -91,10 +92,9 @@ function opportunityColumns(user?: AuthUser): ColumnDef<Opportunity>[] {
     { key: "subject", label: "Subject" },
     { key: "member_name", label: "Customer" },
     { key: "state_name", label: "Stage", render: (r) => <span className="chip">{r.state_name ?? "Unknown"}</span> },
-    { key: "status_name", label: "Work Order status", optional: true, render: (r) => <span className="status-cell"><StatusDot status={r.status} />{r.status_name ?? "—"}</span> },
     { key: "starts_at", label: "Starts", render: (r) => dateTime(r.starts_at) },
     { key: "ends_at", label: "Ends", render: (r) => dateTime(r.ends_at) },
-    ...(isAdmin ? [{ key: "charge_total", label: "Value", render: (r: Opportunity) => money(r.charge_total, r.currency ?? "AED") } as ColumnDef<Opportunity>] : []),
+    ...(canSeeValues(user) ? [{ key: "charge_total", label: "Value", render: (r: Opportunity) => money(r.charge_total, r.currency ?? "AED") } as ColumnDef<Opportunity>] : []),
     { key: "delivery_country", label: "Delivery country", optional: true, render: (r) => r.delivery_country ?? "—" },
     { key: "venue", label: "Venue details", optional: true, render: (r) => r.venue ?? r.venue_name ?? "—" },
     { key: "setup_starts_at", label: "Setup start date", optional: true, render: (r) => dateTime(r.setup_starts_at) },
@@ -120,7 +120,9 @@ function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, nonce]);
-  return { data, error, loading, reload: () => setNonce((n) => n + 1) };
+  // Stable identity: callers list `reload` in effect deps (e.g. Settings polling).
+  const reload = useCallback(() => setNonce((n) => n + 1), []);
+  return { data, error, loading, reload };
 }
 
 // ---------------------------------------------------------------------------
@@ -129,6 +131,7 @@ function useLoad<T>(loader: () => Promise<T>, deps: unknown[]) {
 function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUser }) {
   const [pageSize, setPageSize] = usePreference<number>("dashboard.pageSize", 25);
   const [sort, setSort] = useState<SortState>({ key: "starts_at", dir: "asc" });
+  const [openId, setOpenId] = useState<number | null>(null);
   const [scope, setScope] = useState("this_year");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -138,7 +141,7 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
   const { data, error, loading, reload } = useLoad(
     () => api<DashboardData>(`/dashboard?${qs}`), [scope, from, to, sort.key, sort.dir],
   );
-  if (loading) return (
+  if (loading && !data) return (
     <div className="stack fade-in">
       <SkeletonCard height={44}><SkeletonControls fields={3} /></SkeletonCard>
       <SkeletonMetrics />
@@ -153,20 +156,20 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
   if (!data) return null;
   const k = data.kpis;
   const isAdmin = user?.role === "super_admin" || user?.role === "admin";
-  const metrics = [
+  // Counts by state only — Current RMS status (Open/Provisional/…) is not reliable.
+  const metrics: Array<{ label: string; value: ReactNode; tone: string; title?: string }> = [
     { label: "Total opportunities", value: k.totalOpportunities, tone: "blue" },
-    { label: "Active", value: k.activeOpportunities, tone: "green" },
-    { label: "Work Orders", value: k.workOrders, tone: "purple" },
+    { label: "Work orders", value: k.workOrders, tone: "purple" },
+    { label: "Quotations", value: k.quotations, tone: "green" },
     { label: "Upcoming jobs", value: k.upcomingCount, tone: "amber" },
-    ...(isAdmin ? [{ label: "Active value", value: money(k.totalActiveValue), tone: "teal" }] : []),
   ];
+  const showValues = canSeeValues(user) && k.valueByCurrency != null;
   const upcomingColumns: ColumnDef<Opportunity>[] = [
     { key: "number", label: "Opportunity number", render: (r) => r.number ? <code>{r.number}</code> : (isAdmin ? <code>#{r.id}</code> : "—") },
     { key: "subject", label: "Subject" },
     { key: "member_name", label: "Customer" },
+    { key: "state_name", label: "Stage", render: (r) => <span className="chip">{r.state_name ?? "Unknown"}</span> },
     { key: "starts_at", label: "Starts", render: (r) => date(r.starts_at) },
-    { key: "status_name", label: "Status" },
-    { key: "status", label: "", render: (r) => <StatusDot status={r.status} /> },
   ];
   return (
     <div className="stack">
@@ -188,7 +191,7 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
               onChange={(r) => { setFrom(r.from); setTo(r.to); }} />
           )}
           <span className="muted timeframe-range">
-            {data.range.from ?? "∞"} → {data.range.to ?? "∞"}
+            {dayLabel(data.range.from)} → {dayLabel(data.range.to)}
           </span>
           <button className="btn small" onClick={reload}>Refresh</button>
         </div>
@@ -197,45 +200,47 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
       {k.totalOpportunities === 0 && (
         <div className="banner">
           <strong>No data in this timeframe.</strong> Try a wider range or ask the super admin to run a sync.
-          {isAdmin && <button className="btn primary small" onClick={async () => { await post("/sync"); reload(); }}>Sync now</button>}
+          {canManage(user) && <button className="btn primary small" onClick={async () => { await post("/sync"); go("Settings"); }}>Sync now</button>}
         </div>
       )}
       <div className="metrics">
-        {metrics.map((m) => <div className={`metric ${m.tone}`} key={m.label}>
+        {metrics.map((m) => <div className={`metric ${m.tone}`} key={m.label} title={m.title}>
           <span className="metric-label">{m.label}</span><span className="metric-value">{m.value}</span>
         </div>)}
       </div>
+      <ItemsCoverageNote coverage={k.itemsCoverage} />
       <div className="grid-2">
-        <Card title="Opportunities by state">
+        {/* The state split is already in the KPI tiles; users who may see values get the money view here instead. */}
+        {showValues ? <ValueByCurrencyCard values={k.valueByCurrency!} /> : <Card title="Opportunities by state">
           {data.charts.byState.length ? (
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={data.charts.byState}><XAxis dataKey="name" /><YAxis allowDecimals={false} />
                 <Tooltip /><Bar dataKey="count" fill="#2563eb" radius={[4, 4, 0, 0]} /></BarChart>
             </ResponsiveContainer>
           ) : <Empty text="No data to chart" />}
-        </Card>
+        </Card>}
         <Card title="Jobs by delivery country"
           sub={data.charts.byCountry.length ? "Where your jobs are happening" : undefined}>
           {data.charts.byCountry.length ? (
-            <div className="country-chart">
-              <ResponsiveContainer width="100%" height={240}>
-                <BarChart data={data.charts.byCountry.slice(0, 8)} layout="vertical">
-                  <XAxis type="number" allowDecimals={false} />
-                  <YAxis type="category" dataKey="name" width={130} />
-                  <Tooltip formatter={(v) => [`${v} jobs`, "Jobs"]} />
-                  <Bar dataKey="count" fill="#0891b2" radius={[0, 4, 4, 0]} />
-                </BarChart>
-              </ResponsiveContainer>
-              <ul className="country-list">
-                {data.charts.byCountry.slice(0, 6).map((c, i) => (
+            // A ranked list reads better than a chart here: one country dominates
+            // and long names wrapped/overlapped on the axis.
+            <ol className="rank-list">
+              {data.charts.byCountry.slice(0, 8).map((c) => {
+                const max = data.charts.byCountry[0].count || 1;
+                const total = data.charts.byCountry.reduce((s, x) => s + x.count, 0) || 1;
+                return (
                   <li key={c.name}>
-                    <span className="dot" style={{ background: COLORS[i % COLORS.length] }} />
-                    <span>{c.name}</span>
-                    <strong>{c.count} jobs</strong>
+                    <span className="rank-name">{c.name}</span>
+                    <span className="rank-bar"><span style={{ width: `${Math.max(2, (c.count / max) * 100)}%` }} /></span>
+                    <span className="rank-count">{c.count.toLocaleString()}</span>
+                    <span className="rank-pct">{Math.round((c.count / total) * 100)}%</span>
                   </li>
-                ))}
-              </ul>
-            </div>
+                );
+              })}
+              {data.charts.byCountry.length > 8 && (
+                <li className="rank-more muted">+{data.charts.byCountry.length - 8} more countries</li>
+              )}
+            </ol>
           ) : <Empty text="No country data" />}
         </Card>
       </div>
@@ -252,18 +257,94 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
           rows={data.upcoming} showPicker={false} empty="Nothing scheduled soon."
           pageSize={pageSize} onPageSize={setPageSize}
           sortKey={sort.key} sortDir={sort.dir}
-          onSort={(key, dir) => setSort({ key, dir })} />
+          onSort={(key, dir) => setSort({ key, dir })}
+          onRowClick={(r) => setOpenId(r.id)} />
       </Card>
+      {user && <OpportunityDrawer id={openId} user={user} onClose={() => setOpenId(null)} />}
     </div>
+  );
+}
+
+type CurrencyTotal = { currency: string; total: number };
+
+/** 376426249 → "376.4M"; the row already names the currency. */
+const compactNumber = (v: number): string =>
+  new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(v);
+
+/** "2026-01-01" → "01/01/2026" (day keys from the API, already in the operating timezone). */
+const dayLabel = (day: string | null): string => day ? day.split("-").reverse().join("/") : "∞";
+
+/**
+ * Work-order vs quotation value per currency, one row each. Jobs are priced in
+ * their delivery country's currency, so currencies are never added together.
+ */
+function ValueByCurrencyCard({ values }: { values: { orders: CurrencyTotal[]; quotations: CurrencyTotal[] } }) {
+  const [showAll, setShowAll] = useState(false);
+  const rows = useMemo(() => {
+    const map = new Map<string, { currency: string; orders: number; quotations: number }>();
+    for (const v of values.orders) map.set(v.currency, { currency: v.currency, orders: v.total, quotations: 0 });
+    for (const v of values.quotations) {
+      const row = map.get(v.currency) ?? { currency: v.currency, orders: 0, quotations: 0 };
+      row.quotations = v.total;
+      map.set(v.currency, row);
+    }
+    // Known currencies by size; "Unknown" (venue without a country) always last.
+    return Array.from(map.values()).sort((a, b) =>
+      (a.currency === "Unknown" ? 1 : 0) - (b.currency === "Unknown" ? 1 : 0)
+      || (b.orders + b.quotations) - (a.orders + a.quotations));
+  }, [values]);
+  const visible = isMoneyVisible();
+  const shown = showAll ? rows : rows.slice(0, 5);
+  const full = (v: number, c: string) => money(v, c === "Unknown" ? "XXX" : c);
+  return (
+    <Card title="Value by currency" sub="Work orders and quotations starting in this period">
+      {!visible ? (
+        <Empty text="Values are hidden" hint="Use the Values switch at the top to show them." />
+      ) : rows.length === 0 ? <Empty text="No priced jobs in this period" /> : (
+        <>
+          <table className="value-table">
+            <thead>
+              <tr><th>Currency</th><th className="num">Work orders</th><th className="num">Quotations</th><th aria-label="Split" /></tr>
+            </thead>
+            <tbody>
+              {shown.map((r) => {
+                const sum = r.orders + r.quotations || 1;
+                return (
+                  <tr key={r.currency}>
+                    <td><span className="currency-code">{r.currency === "Unknown" ? "No country" : r.currency}</span></td>
+                    <td className="num" title={full(r.orders, r.currency)}>{r.orders ? compactNumber(r.orders) : "—"}</td>
+                    <td className="num" title={full(r.quotations, r.currency)}>{r.quotations ? compactNumber(r.quotations) : "—"}</td>
+                    <td className="split-cell" title={`${Math.round((r.orders / sum) * 100)}% work orders`}>
+                      <span className="split-bar">
+                        <span className="split-orders" style={{ width: `${(r.orders / sum) * 100}%` }} />
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <div className="value-foot">
+            <span className="legend"><i className="split-orders" /> Work orders <i className="split-quotes" /> Quotations</span>
+            {rows.length > 5 && (
+              <button className="btn small" onClick={() => setShowAll((s) => !s)}>
+                {showAll ? "Show top 5" : `Show all ${rows.length} currencies`}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
   );
 }
 
 interface DashboardData {
   range: { scope: string; from: string | null; to: string | null };
   kpis: {
-    totalOpportunities: number; activeOpportunities: number; workOrders: number;
-    upcomingCount: number; totalActiveValue: number; averageDurationMinutes: number | null;
-    durationUnavailable: number; lastSuccessfulSync: string | null;
+    totalOpportunities: number; workOrders: number; quotations: number; upcomingCount: number;
+    /** null when values are hidden for this user. */
+    valueByCurrency: { orders: CurrencyTotal[]; quotations: CurrencyTotal[] } | null;
+    itemsCoverage: ItemsCoverage; lastSuccessfulSync: string | null;
   };
   charts: {
     byState: Array<{ name: string; count: number }>;
@@ -275,7 +356,6 @@ interface DashboardData {
 
 interface FilterOptions {
   states: Array<{ value: number; label: string }>;
-  statuses: Array<{ value: number; label: string }>;
   countries: Array<{ code: string | null; name: string | null; count: number }>;
   owners: Array<{ id: number; name: string; count: number }>;
 }
@@ -284,38 +364,52 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
   endpoint: string; title: string; sub?: string; user?: AuthUser; fixedState?: number;
 }) {
   const [pageSize, setPageSize] = usePreference<number>(`pagesize.${endpoint}`, 25);
-  const [sort, setSort] = useState<SortState>({ key: "starts_at", dir: "asc" });
+  const [sort, setSort] = useState<SortState>(UPCOMING_FIRST);
   const [page, setPage] = useState(1);
   const [q, setQ] = useState("");
   const [search, setSearch] = useState("");
   const [state, setState] = useState("");
   const [country, setCountry] = useState("");
   const [owner, setOwner] = useState("");
+  const [group, setGroup] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [openId, setOpenId] = useState<number | null>(null);
   const { data: options } = useLoad(() => api<FilterOptions>("/filters"), []);
+  // Already narrowed to the user's own product groups by the server.
+  const { data: groupOptions } = useLoad(() => api<ProductGroupOption[]>("/product-groups"), []);
 
   const debouncedSearch = useDebounced(q, 250);
   useEffect(() => { setSearch(debouncedSearch); setPage(1); }, [debouncedSearch]);
 
-  const qs = new URLSearchParams({ page: String(page), pageSize: String(apiPageSize(pageSize)) });
-  appendSort(qs, sort);
-  if (search) qs.set("q", search);
+  const filterQs = new URLSearchParams();
+  if (search) filterQs.set("q", search);
   const chosenState = fixedState ?? (state ? Number(state) : null);
-  if (chosenState != null) qs.set("state", String(chosenState));
-  if (country) qs.set("country", country);
-  if (owner) qs.set("owner", owner);
-  if (from) qs.set("from", from);
-  if (to) qs.set("to", to);
+  if (chosenState != null) filterQs.set("state", String(chosenState));
+  if (country) filterQs.set("country", country);
+  if (owner) filterQs.set("owner", owner);
+  if (group) filterQs.set("group", group);
+  if (from) filterQs.set("from", from);
+  if (to) filterQs.set("to", to);
+  appendListSort(filterQs, sort);
+  const qs = new URLSearchParams(filterQs);
+  qs.set("page", String(page));
+  qs.set("pageSize", String(apiPageSize(pageSize)));
 
   const { data, error, loading, reload } = useLoad(
     () => api<Page<Opportunity>>(`${endpoint}?${qs}`),
-    [endpoint, page, pageSize, search, chosenState, country, owner, from, to, sort.key, sort.dir],
+    [endpoint, page, pageSize, search, chosenState, country, owner, group, from, to, sort.key, sort.dir],
   );
+  /** Export: same filters and sort, every page. */
+  const fetchAll = async () => {
+    const all = new URLSearchParams(filterQs);
+    all.set("page", "1"); all.set("pageSize", "100000");
+    return (await api<Page<Opportunity>>(`${endpoint}?${all}`)).items;
+  };
 
   function clear() {
-    setQ(""); setSearch(""); setState(""); setCountry(""); setOwner(""); setFrom(""); setTo(""); setPage(1);
+    setQ(""); setSearch(""); setState(""); setCountry(""); setOwner(""); setGroup(""); setFrom(""); setTo(""); setPage(1);
   }
 
   return (
@@ -343,6 +437,10 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
             <option value="">All owners</option>
             {(options?.owners ?? []).map((o) => <option key={o.id} value={o.id}>{o.name} ({o.count})</option>)}
           </select></label>
+          <label title="Only jobs whose synced line items include this group">Product group<select value={group} onChange={(e) => { setGroup(e.target.value); setPage(1); }}>
+            <option value="">All groups</option>
+            {(groupOptions ?? []).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select></label>
           <DateRange value={{ from, to }} compact
             onChange={(r) => { setFrom(r.from); setTo(r.to); setPage(1); }} />
           <button className="btn small" onClick={clear}>Clear all</button>
@@ -353,8 +451,11 @@ function OpportunityTable({ endpoint, title, sub, user, fixedState }: {
           rows={data?.items ?? []} pagination={data?.pagination} onPage={setPage} loading={loading}
           empty="No opportunities match your filters." pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }}
           sortKey={sort.key} sortDir={sort.dir}
-          onSort={(key, dir) => { setSort({ key, dir }); setPage(1); }} />
+          onSort={(key, dir) => { setSort(key && dir ? { key, dir } : UPCOMING_FIRST); setPage(1); }}
+          onRowClick={(r) => setOpenId(r.id)}
+          exportName={endpoint.replace(/[^a-z-]/gi, "") || "opportunities"} fetchAllForExport={fetchAll} />
       )}
+      {user && <OpportunityDrawer id={openId} user={user} onClose={() => setOpenId(null)} />}
     </Card>
   );
 }
@@ -374,6 +475,7 @@ function UpcomingPage({ user }: { user?: AuthUser }) {
   const [scope, setScope] = useState("next_30_days");
   const [page, setPage] = useState(1);
   const [includeQuotations, setIncludeQuotations] = useState(false);
+  const [openId, setOpenId] = useState<number | null>(null);
   const qs = new URLSearchParams({ scope, page: String(page), pageSize: String(apiPageSize(pageSize)) });
   appendSort(qs, sort);
   if (includeQuotations) qs.set("includeQuotations", "true");
@@ -381,8 +483,13 @@ function UpcomingPage({ user }: { user?: AuthUser }) {
     () => api<Page<Opportunity> & { range: { from: string | null; to: string | null } }>(`/upcoming?${qs}`),
     [scope, page, pageSize, includeQuotations, sort.key, sort.dir],
   );
+  const fetchAll = async () => {
+    const all = new URLSearchParams(qs);
+    all.set("page", "1"); all.set("pageSize", "100000");
+    return (await api<Page<Opportunity>>(`/upcoming?${all}`)).items;
+  };
   return (
-    <Card title="Upcoming jobs" sub={data ? `Window: ${data.range.from ?? "∞"} → ${data.range.to ?? "∞"}` : undefined}
+    <Card title="Upcoming jobs" sub={data ? `Window: ${dayLabel(data.range.from)} → ${dayLabel(data.range.to)}` : undefined}
       actions={<div className="toolbar">
         <Toggle checked={includeQuotations} label="Include quotations"
           description="Show Quotation jobs alongside Work Orders"
@@ -398,8 +505,10 @@ function UpcomingPage({ user }: { user?: AuthUser }) {
           pagination={data?.pagination} onPage={setPage} loading={loading} empty="No jobs in this window."
           pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }}
           sortKey={sort.key} sortDir={sort.dir}
-          onSort={(key, dir) => { setSort({ key, dir }); setPage(1); }} />
+          onSort={(key, dir) => { setSort({ key, dir }); setPage(1); }}
+          onRowClick={(r) => setOpenId(r.id)} exportName={`upcoming-${scope}`} fetchAllForExport={fetchAll} />
       )}
+      {user && <OpportunityDrawer id={openId} user={user} onClose={() => setOpenId(null)} />}
     </Card>
   );
 }
@@ -425,6 +534,7 @@ function ProductsPage({ user }: { user?: AuthUser }) {
   const [includeInactive, setIncludeInactive] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [openProduct, setOpenProduct] = useState<number | null>(null);
+  const [openJob, setOpenJob] = useState<number | null>(null);
   const [productJobs, setProductJobs] = useState<ProductJob[] | null>(null);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [jobsFrom, setJobsFrom] = useState("");
@@ -516,15 +626,16 @@ function ProductsPage({ user }: { user?: AuthUser }) {
     { key: "delivery_country", label: "Delivery country" },
     { key: "quantity", label: "Qty" },
     ...(isAdmin ? [{ key: "id", label: "Opportunity ID", optional: true } as ColumnDef<ProductJob>] : []),
-    { key: "status_name", label: "Status", optional: true },
     { key: "ends_at", label: "Ends", optional: true, render: (j) => dateTime(j.ends_at) },
     { key: "owner_name", label: "Owner", optional: true },
     { key: "project_name", label: "Project", optional: true },
     { key: "member_name", label: "Customer", optional: true },
   ];
   return (
+    <>
+    <GlobalItemsCoverageNote />
     <Card title="Product monitoring"
-      sub="Know what equipment you own, how it is stocked, and which jobs use it — click a product to see those jobs"
+      sub="Know what equipment you have and which jobs use it — click a product to see those jobs"
       actions={<div className="toolbar">
         <input placeholder="Search products or groups…" value={q}
           onChange={(e) => setQ(e.target.value)}
@@ -576,13 +687,18 @@ function ProductsPage({ user }: { user?: AuthUser }) {
           loading={loading} empty="No products match your filters."
           pageSize={pageSize} onPageSize={(n) => { setPageSize(n); setPage(1); }}
           sortKey={sort.key} sortDir={sort.dir}
-          onSort={(key, dir) => { setSort({ key, dir }); setPage(1); }} />
+          onSort={(key, dir) => { setSort({ key, dir }); setPage(1); }}
+          exportName="products" fetchAllForExport={async () => {
+            const all = new URLSearchParams(qs);
+            all.set("page", "1"); all.set("pageSize", "100000");
+            return (await api<Page<Record<string, unknown>>>(`/products?${all}`)).items as ProductRow[];
+          }} />
       )}
       <Drawer
         open={openProduct != null}
         onClose={() => { setOpenProduct(null); setProductJobs(null); }}
-        title="Jobs using this product"
-        subtitle="Where this item is planned — combine with the product-group view in Monitoring Rules."
+        title={String((data?.items ?? []).find((p) => Number(p.id) === openProduct)?.name ?? "Jobs using this product")}
+        subtitle="Jobs that use this product — click a job to see its details."
         wide
       >
         <div className="drawer-filter-bar">
@@ -604,16 +720,19 @@ function ProductsPage({ user }: { user?: AuthUser }) {
             <DataTable tableId="product-jobs" columns={jobColumns}
               rows={productJobs ?? []} loading={jobsLoading} dense
               empty="No synced jobs use this product in the selected period."
-              pageSize={jobsPageSize} onPageSize={setJobsPageSize} />
+              pageSize={jobsPageSize} onPageSize={setJobsPageSize}
+              onRowClick={(r) => setOpenJob(r.id)} exportName="product-jobs" />
           </>
         )}
       </Drawer>
+      {user && <OpportunityDrawer id={openJob} user={user} onClose={() => setOpenJob(null)} />}
       {lightbox && <Lightbox
         src={`/api/products/${lightbox.id}/image`}
         title={lightbox.name}
         onClose={() => setLightbox(null)}
       />}
     </Card>
+    </>
   );
 }
 
@@ -628,37 +747,97 @@ function ProductGroupsPage() {
     { key: "description", label: "Description", optional: true },
   ];
   return (
+    <>
+    <GlobalItemsCoverageNote />
     <Card title="Product groups" sub="Groups are derived from your products and line items">
       {error ? <ErrorBox message={error} /> : (
-        <DataTable tableId="productgroups" columns={columns} rows={(data ?? []) as Group[]}
+        <DataTable tableId="productgroups" columns={columns} rows={(data ?? []) as Group[]} exportName="product-groups"
           loading={loading} empty="No product groups synced yet." pageSize={pageSize} onPageSize={setPageSize} />
       )}
     </Card>
+    </>
   );
 }
 
-function NotificationsPage() {
+/** Short, human label for the signed-in user's access. */
+function roleLabel(u: AuthUser): string {
+  if (u.role === "super_admin") return "Super Admin";
+  if (u.customRoleId != null) return "Custom role";
+  return u.role === "admin" ? "Admin" : "Viewer";
+}
+
+const NOTIFICATION_TAGS: Record<string, string> = {
+  rule_new_match: "New matches", rule_no_longer_matching: "No longer matching", sync_error: "Sync failed",
+};
+
+function NotificationsPage({ user }: { user: AuthUser }) {
   const { data, error, loading, reload } = useLoad(() => api<Notification[]>("/notifications?limit=200"), []);
+  const [showGone, setShowGone] = usePreference<boolean>("notifications.showNoLongerMatching", false);
+  const [expanded, setExpanded] = useState<Set<number>>(new Set());
+  const [openId, setOpenId] = useState<number | null>(null);
+  const changed = () => { reload(); window.dispatchEvent(new Event("notifications:changed")); };
+  const all = data ?? [];
+  const hiddenCount = all.filter((n) => n.type === "rule_no_longer_matching").length;
+  const list = showGone ? all : all.filter((n) => n.type !== "rule_no_longer_matching");
   return (
-    <Card title="Notifications" actions={<button className="btn" onClick={async () => { await post("/notifications/read-all"); reload(); }}>Mark all read</button>}>
-      {loading ? <SkeletonList rows={4} /> : error ? <ErrorBox message={error} /> : (
+    <Card title="Notifications"
+      sub="Raised when a monitoring rule finds new jobs. Click a job to see its details."
+      actions={<div className="toolbar">
+        <Toggle checked={showGone} label="Show “no longer matching”"
+          description={`${hiddenCount} informational notice${hiddenCount === 1 ? "" : "s"}`}
+          onChange={setShowGone} />
+        <button className="btn" onClick={async () => { await post("/notifications/read-all"); changed(); }}>Mark all read</button>
+      </div>}>
+      {loading && !data ? <SkeletonList rows={4} /> : error ? <ErrorBox message={error} /> : (
         <div className="notifications">
-          {(data ?? []).length === 0 ? <Empty text="No notifications yet." hint="They appear when a rule's match set changes or a sync fails." /> :
-            (data ?? []).map((n) => (
-              <div className={`notification ${n.read ? "read" : ""}`} key={n.id}>
-                <div className="notification-head">
-                  <span className={`tag ${n.type}`}>{n.type.replace(/_/g, " ")}</span>
-                  <strong>{n.title}</strong><time>{ago(n.created_at)}</time>
+          {list.length === 0 ? <Empty text="No notifications." hint="They appear when a rule finds new jobs or a sync fails." /> :
+            list.map((n) => {
+              const jobs = n.jobs ?? [];
+              const isOpen = expanded.has(n.id);
+              const shown = isOpen ? jobs : jobs.slice(0, 5);
+              return (
+                <div className={`notification ${n.read ? "read" : ""}`} key={n.id}>
+                  <div className="notification-head">
+                    <span className={`tag ${n.type}`}>{NOTIFICATION_TAGS[n.type] ?? n.type.replace(/_/g, " ")}</span>
+                    <strong>{n.title}</strong><time title={dateTime(n.created_at)}>{ago(n.created_at)}</time>
+                  </div>
+                  {jobs.length > 0 ? (
+                    <ul className="notification-jobs">
+                      {shown.map((j) => (
+                        <li key={j.id}>
+                          <button className="job-link" onClick={() => setOpenId(j.id)}>
+                            <code>{j.number ?? `#${j.id}`}</code>
+                            <span className="job-subject">{j.subject ?? "Untitled job"}</span>
+                            <span className="muted">{date(j.starts_at)}</span>
+                          </button>
+                        </li>
+                      ))}
+                      {(jobs.length > 5 || (n.jobCount ?? 0) > jobs.length) && (
+                        <li className="job-more">
+                          {jobs.length > 5 && (
+                            <button className="link-btn" onClick={() => setExpanded((s) => {
+                              const next = new Set(s);
+                              if (next.has(n.id)) next.delete(n.id); else next.add(n.id);
+                              return next;
+                            })}>{isOpen ? "Show fewer" : `Show ${jobs.length - 5} more`}</button>
+                          )}
+                          {(n.jobCount ?? 0) > jobs.length && (
+                            <span className="muted"> · {(n.jobCount ?? 0) - jobs.length} more — open the rule's results to see all</span>
+                          )}
+                        </li>
+                      )}
+                    </ul>
+                  ) : n.body && <pre>{n.body}</pre>}
+                  <div className="row-actions">
+                    {!n.read && <button className="btn small" onClick={async () => { await post(`/notifications/${n.id}/read`); changed(); }}>Mark read</button>}
+                    {canManage(user) && <button className="btn small danger" onClick={async () => { await del(`/notifications/${n.id}`); changed(); }}>Delete</button>}
+                  </div>
                 </div>
-                {n.body && <pre>{n.body}</pre>}
-                <div className="row-actions">
-                  {!n.read && <button className="btn small" onClick={async () => { await post(`/notifications/${n.id}/read`); reload(); }}>Mark read</button>}
-                  <button className="btn small danger" onClick={async () => { await del(`/notifications/${n.id}`); reload(); }}>Delete</button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
         </div>
       )}
+      <OpportunityDrawer id={openId} user={user} onClose={() => setOpenId(null)} />
     </Card>
   );
 }
@@ -731,23 +910,24 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
     const timer = window.setInterval(poll, 2000);
     return () => { alive = false; window.clearInterval(timer); };
   }, [reload]);
+  // Both endpoints answer 202 straight away; progress comes from /sync/status.
   async function sync() {
     setSyncing(true); setMsg(null); wasRunning.current = true;
     try {
-      const r = await post<{ status: string; entities: Array<{ entity: string; status: string; records: number }> }>("/sync");
-      setMsg(`${r.status}: ${r.entities.map((e) => `${e.entity}=${e.records}`).join(", ")}`); reload();
-    } catch (e) { setMsg(`Sync failed: ${e instanceof Error ? e.message : String(e)}`); }
+      await post("/sync");
+      setMsg("Sync started — progress is shown below.");
+    } catch (e) { setMsg(`Sync failed to start: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setSyncing(false); }
   }
   async function backfill() {
     setSyncing(true); setMsg(null); wasRunning.current = true;
     try {
-      const r = await post<{ status: string; entities: Array<{ entity: string; status: string; records: number }> }>("/sync/backfill");
-      setMsg(`Backfill ${r.status}: ${r.entities.map((e) => `${e.entity}=${e.records}`).join(", ")}`); reload();
-    } catch (e) { setMsg(`Backfill failed: ${e instanceof Error ? e.message : String(e)}`); }
+      await post("/sync/backfill");
+      setMsg("Backfill started. It can take a while; routine syncs wait until it finishes.");
+    } catch (e) { setMsg(`Backfill failed to start: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setSyncing(false); }
   }
-  if (loading) return (
+  if (loading && !data) return (
     <div className="stack fade-in">
       <SkeletonCard title="Connection"><SkeletonText lines={7} /></SkeletonCard>
       <SkeletonCard title="Local data"><SkeletonText lines={5} /></SkeletonCard>
@@ -865,6 +1045,20 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
     return () => window.removeEventListener("auth:expired", expired);
   }, []);
 
+  // Sidebar badge: refreshed on navigation, every minute, and when the
+  // Notifications page marks something read.
+  const [unread, setUnread] = useState(0);
+  useEffect(() => {
+    if (!user) return;
+    let alive = true;
+    const load = () => api<{ unread: number }>("/notifications/unread-count")
+      .then((r) => { if (alive) setUnread(r.unread); }).catch(() => undefined);
+    void load();
+    const timer = window.setInterval(load, 60_000);
+    window.addEventListener("notifications:changed", load);
+    return () => { alive = false; window.clearInterval(timer); window.removeEventListener("notifications:changed", load); };
+  }, [user, page]);
+
   if (checking) return (
     <div className="login-page">
       <div className="login-orb orb-one" /><div className="login-orb orb-two" />
@@ -921,13 +1115,16 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
             <button key={item} className={`nav-item ${page === item ? "active" : ""}`}
               onClick={() => setPage(item as PageName)}>
               <Icon name={item} /><span>{item}</span>
+              {item === "Notifications" && unread > 0 && (
+                <span className="nav-badge" aria-label={`${unread} unread`}>{unread > 99 ? "99+" : unread}</span>
+              )}
             </button>
           ))}
         </nav>
         <div className="sidebar-foot">
           <span className={`dot ${user.status === "approved" ? "green" : "grey"}`} aria-hidden="true" />
           <span>{user.name || user.email}</span>
-          <small>{user.role.replace("_", " ")} · read-only</small>
+          <small>{roleLabel(user)}</small>
           <button className="btn small" onClick={async () => {
             if (onExternalSignOut) { onExternalSignOut(); setUser(null); return; }
             await post("/auth/logout"); setToken(null); setUser(null);
@@ -962,7 +1159,7 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
           {page === "Product Monitoring" && <ProductsPage user={user} />}
           {page === "Product Groups" && <ProductGroupsPage />}
           {page === "Monitoring Rules" && <RulesPage user={user} />}
-          {page === "Notifications" && <NotificationsPage />}
+          {page === "Notifications" && <NotificationsPage user={user} />}
           {page === "Synchronization Logs" && <SyncLogsPage />}
           {page === "Settings" && <SettingsPage user={user} go={setPage} />}
           {page === "Admin" && <AdminPage user={user} />}

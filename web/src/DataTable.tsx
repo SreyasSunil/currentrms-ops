@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColumnDef, Pagination } from "./types";
+import { dateTime } from "./types";
 import { SkeletonTable } from "./Skeleton";
 
 type SortDir = "asc" | "desc" | null;
@@ -28,6 +29,7 @@ export function DataTable<T extends { id?: number }>({
   pageSize = 0, onPageSize,
   sortKey: controlledSortKey, sortDir: controlledSortDir, onSort,
   selectable = true, onSelectionChange,
+  onRowClick, exportName, fetchAllForExport,
 }: {
   tableId: string;
   columns: ColumnDef<T>[];
@@ -46,6 +48,12 @@ export function DataTable<T extends { id?: number }>({
   onSort?: (key: string | null, dir: SortDir) => void;
   selectable?: boolean;
   onSelectionChange?: (ids: number[]) => void;
+  /** Makes rows clickable (and keyboard-activatable), e.g. to open a detail drawer. */
+  onRowClick?: (row: T) => void;
+  /** Shows an Export CSV button; the value is the file name stem. */
+  exportName?: string;
+  /** For server-paginated tables: every row matching the current filters. */
+  fetchAllForExport?: () => Promise<T[]>;
 }) {
   const storageKey = `currentrms.table.${tableId}`;
   const signature = useMemo(() => columns.map((c) => `${c.key}:${c.optional ? 1 : 0}`).join("|"), [columns]);
@@ -167,6 +175,15 @@ export function DataTable<T extends { id?: number }>({
     if (pagination && onPage) onPage(next);
     else setLocalPage(next);
   }
+  const [exporting, setExporting] = useState(false);
+  async function exportCsv() {
+    setExporting(true);
+    try {
+      const all = fetchAllForExport ? await fetchAllForExport() : sorted;
+      downloadCsv(`${exportName ?? tableId}-${new Date().toISOString().slice(0, 10)}.csv`, shown, all);
+    } finally { setExporting(false); }
+  }
+
   function changeSize(next: number) {
     setLocalPage(1);
     onPageSize?.(next);
@@ -182,6 +199,12 @@ export function DataTable<T extends { id?: number }>({
         <div className="table-toolbar-actions">
           {selected.size > 0 && (
             <button className="btn small" onClick={clearSelection}>Clear selection</button>
+          )}
+          {exportName && (
+            <button className="btn small" onClick={exportCsv} disabled={exporting || loading}
+              title="Download the visible columns for all rows matching the current filters">
+              {exporting ? "Exporting…" : "⇩ Export CSV"}
+            </button>
           )}
           <label className="inline-select">Rows
             <select value={pageSize} onChange={(e) => changeSize(Number(e.target.value))}
@@ -256,7 +279,20 @@ export function DataTable<T extends { id?: number }>({
             </tr></thead>
             <tbody>
               {visibleRows.map((row, i) => (
-                <tr key={row.id ?? i} className={row.id != null && selected.has(row.id) ? "selected" : undefined}>
+                <tr key={row.id ?? i}
+                  className={[row.id != null && selected.has(row.id) ? "selected" : "", onRowClick ? "clickable" : ""]
+                    .filter(Boolean).join(" ") || undefined}
+                  {...(onRowClick ? {
+                    tabIndex: 0,
+                    onClick: (e: React.MouseEvent) => {
+                      // Checkboxes, links and buttons inside the row keep their own behaviour.
+                      if ((e.target as HTMLElement).closest("input, a, button, label")) return;
+                      onRowClick(row);
+                    },
+                    onKeyDown: (e: React.KeyboardEvent) => {
+                      if (e.key === "Enter" && e.target === e.currentTarget) onRowClick(row);
+                    },
+                  } : {})}>
                   {selectable && (
                     <td className="select-cell">
                       <input type="checkbox" aria-label={`Select row ${row.id ?? i}`}
@@ -285,4 +321,31 @@ export function DataTable<T extends { id?: number }>({
       )}
     </>
   );
+}
+
+/** Excel-friendly CSV: BOM for UTF-8 (Arabic names), CRLF, quoted cells, formula-injection guard. */
+function downloadCsv<T>(fileName: string, columns: ColumnDef<T>[], rows: T[]): void {
+  const cell = (v: unknown): string => {
+    if (v == null) return "";
+    let text = String(v);
+    // A leading = + - @ makes spreadsheets evaluate the cell as a formula.
+    if (/^[=+\-@\t\r]/.test(text) && Number.isNaN(Number(text))) text = `'${text}`;
+    return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  };
+  const valueOf = (c: ColumnDef<T>, row: T): unknown => {
+    if (c.exportValue) return c.exportValue(row);
+    const raw = (row as Record<string, unknown>)[c.key];
+    return typeof raw === "string" && /_at$/.test(c.key) ? dateTime(raw) : raw;
+  };
+  const lines = [columns.map((c) => cell(c.label)).join(",")];
+  for (const row of rows) lines.push(columns.map((c) => cell(valueOf(c, row))).join(","));
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.appendChild(link);
+  link.click();
+  link.parentNode?.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

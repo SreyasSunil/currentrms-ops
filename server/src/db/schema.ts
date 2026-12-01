@@ -321,6 +321,7 @@ CREATE TABLE IF NOT EXISTS notifications (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
   rule_id         INTEGER,
   opportunity_id  INTEGER,
+  opportunity_ids TEXT,
   type            TEXT NOT NULL,
     -- rule_new_match | rule_no_longer_matching | sync_error | sync_success
   title           TEXT NOT NULL,

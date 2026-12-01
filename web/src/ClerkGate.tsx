@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useAuth, SignInButton } from "@clerk/react";
 import App from "./App";
 import Login from "./Login";
-import { getToken, setToken, type AuthUser } from "./api";
+import { getToken, setToken, setTokenProvider, type AuthUser } from "./api";
 import { Spinner } from "./Skeleton";
 
 /**
@@ -28,6 +28,7 @@ export default function ClerkGate() {
       setToken(null);
       setLocalSession(false);
       setTokenReady(false);
+      setTokenProvider(null);
       void signOut();
       window.location.hash = "";
       window.history.replaceState({}, "", window.location.pathname);
@@ -36,6 +37,7 @@ export default function ClerkGate() {
     if (!isLoaded) return;
     setError(null);
     if (!isSignedIn) {
+      setTokenProvider(null);
       setTokenReady(false);
       return;
     }
@@ -46,6 +48,8 @@ export default function ClerkGate() {
         if (!active) return;
         if (!token) { setToken(null); setTokenReady(false); return; }
         setToken(token);
+        // Every API call now asks Clerk for a current token (auto-refreshed).
+        setTokenProvider((opts) => getClerkToken(opts));
         setTokenReady(true);
       })
       .catch((err: unknown) => {
@@ -62,6 +66,7 @@ export default function ClerkGate() {
     setTokenReady(false);
     setLocalSession(false);
     setError(null);
+    setTokenProvider(null);
     void signOut();
   }
 
@@ -119,6 +124,7 @@ export default function ClerkGate() {
     <App onExternalSignOut={() => {
       setToken(null);
       setTokenReady(false);
+      setTokenProvider(null);
       void signOut();
     }} />
   );

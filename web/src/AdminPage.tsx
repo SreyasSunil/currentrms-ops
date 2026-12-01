@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api, post, put, del, type AuthUser } from "./api";
-import { type CustomRole, type ProductGroupSummary } from "./types";
+import { type CustomRole } from "./types";
 import { Busy, SkeletonList } from "./Skeleton";
+/** Row shape of GET /product-groups (product_groups table). */
+interface GroupRow { id: number; name: string }
 
 interface ManagedUser {
   id: number; email: string; name: string | null; avatarUrl: string | null;
@@ -14,12 +16,13 @@ interface RolePerms {
   manageRules: boolean; productGroupIds: number[] | null;
 }
 
-const ALL_PERMS: RolePerms = { valueVisibility: true, quotationVisibility: true, manageRules: false, productGroupIds: null };
+// Least privilege: a new role sees no prices or quotations until the admin ticks them.
+const DEFAULT_ROLE_PERMS: RolePerms = { valueVisibility: false, quotationVisibility: false, manageRules: false, productGroupIds: null };
 
 export default function AdminPage({ user }: { user: AuthUser }) {
   const [users, setUsers] = useState<ManagedUser[]>([]);
   const [roles, setRoles] = useState<CustomRole[]>([]);
-  const [groups, setGroups] = useState<ProductGroupSummary[]>([]);
+  const [groups, setGroups] = useState<GroupRow[]>([]);
   const [flags, setFlags] = useState<Flags>({ include_quotations: false, hide_pricing: false });
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -29,7 +32,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
   const [newRole, setNewRole] = useState("viewer");
   const [newRoleName, setNewRoleName] = useState("");
   const [newRoleDescription, setNewRoleDescription] = useState("");
-  const [newRolePerms, setNewRolePerms] = useState<RolePerms>(ALL_PERMS);
+  const [newRolePerms, setNewRolePerms] = useState<RolePerms>(DEFAULT_ROLE_PERMS);
   const [newRoleGroups, setNewRoleGroups] = useState<number[]>([]);
   const [editingRoleId, setEditingRoleId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -42,7 +45,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
       if (isBoss) {
         setUsers(await api<ManagedUser[]>("/auth/admin/users"));
         setRoles(await api<CustomRole[]>("/auth/admin/roles"));
-        setGroups(await api<ProductGroupSummary[]>("/product-groups"));
+        setGroups(await api<GroupRow[]>("/product-groups"));
         const f = await api<Record<string, string>>("/settings");
         setFlags({
           include_quotations: f.include_quotations === "1" || f.include_quotations === "true",
@@ -54,18 +57,29 @@ export default function AdminPage({ user }: { user: AuthUser }) {
   }
   useEffect(() => { void load(); }, [isBoss]);
 
+  /** Select value → customRoleId: "viewer" is plain Viewer, "custom:<id>" a custom role. */
+  const customIdOf = (value: string): number | null =>
+    value.startsWith("custom:") ? Number(value.slice("custom:".length)) : null;
+  const roleOptions = (
+    <>
+      <option value="viewer">Viewer — read only</option>
+      {roles.map((r) => <option key={r.id} value={`custom:${r.id}`}>{r.name}</option>)}
+    </>
+  );
+
   async function addLocalUser(e: React.FormEvent) {
     e.preventDefault(); setError(null); setMessage(null); setBusy(true);
     try {
-      await post("/auth/admin/users", { email: newEmail, password: newPassword, name: newName, role: newRole });
+      await post("/auth/admin/users", { email: newEmail, password: newPassword, name: newName, customRoleId: customIdOf(newRole) });
       setMessage(`Account created for ${newEmail}. They can sign in with email and password on any device.`);
       setNewEmail(""); setNewName(""); setNewPassword(""); load();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setBusy(false); }
   }
 
-  async function approve(id: number, role: string) {
-    try { await post(`/auth/admin/users/${id}/approve`, { role }); setMessage("User approved."); load(); }
+  async function approve(id: number, value: string) {
+    setError(null);
+    try { await post(`/auth/admin/users/${id}/approve`, { customRoleId: customIdOf(value) }); setMessage("User approved."); load(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
   async function reject(id: number) {
@@ -73,9 +87,9 @@ export default function AdminPage({ user }: { user: AuthUser }) {
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
   async function changeRole(id: number, value: string) {
+    setError(null);
     try {
-      const customRoleId = value.startsWith("custom:") ? Number(value.slice(7)) : null;
-      await post(`/auth/admin/users/${id}/role`, { role: customRoleId ? "viewer" : value, customRoleId });
+      await post(`/auth/admin/users/${id}/role`, { customRoleId: customIdOf(value) });
       setMessage("User role updated.");
       load();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
@@ -97,7 +111,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
       if (editingRoleId == null) await post<CustomRole>("/auth/admin/roles", body);
       else await put(`/auth/admin/roles/${editingRoleId}`, body);
       setMessage(editingRoleId == null ? "Role created." : "Role updated.");
-      setNewRoleName(""); setNewRoleDescription(""); setNewRolePerms(ALL_PERMS); setNewRoleGroups([]);
+      setNewRoleName(""); setNewRoleDescription(""); setNewRolePerms(DEFAULT_ROLE_PERMS); setNewRoleGroups([]);
       setEditingRoleId(null);
       load();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
@@ -139,7 +153,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
             <label>Name<input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Optional" /></label>
             <label>Password<input type="password" value={newPassword} onChange={(e) => setNewPassword(e.target.value)} required minLength={8} placeholder="At least 8 characters" /></label>
             <label>Role<select value={newRole} onChange={(e) => setNewRole(e.target.value)}>
-              <option value="viewer">Viewer — read only</option><option value="admin">Admin — manage rules</option>
+              {roleOptions}
             </select></label>
             <button className="btn primary" type="submit" disabled={busy}>
               <Busy busy={busy} busyLabel="Creating…">Create account</Busy>
@@ -157,8 +171,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
                   </div>
                   <div className="row-actions">
                     <select defaultValue="viewer" id={`role-${u.id}`}>
-                      <option value="viewer">Viewer — read only</option>
-                      <option value="admin">Admin — manage rules</option>
+                      {roleOptions}
                     </select>
                     <button className="btn small primary" onClick={() => approve(u.id, (document.getElementById(`role-${u.id}`) as HTMLSelectElement).value)}>Approve</button>
                     <button className="btn small danger" onClick={() => reject(u.id)}>Decline</button>
@@ -182,10 +195,8 @@ export default function AdminPage({ user }: { user: AuthUser }) {
                 <span className={`chip ${u.status}`}>{u.status}</span>
                 {u.role === "super_admin" ? <span className="chip">Super Admin</span> : (
                   <div className="row-actions">
-                    <select value={u.customRoleId ? `custom:${u.customRoleId}` : u.role} onChange={(e) => changeRole(u.id, e.target.value)}>
-                      <option value="viewer">Viewer</option>
-                      <option value="admin">Admin</option>
-                      {roles.map((r) => <option key={r.id} value={`custom:${r.id}`}>{r.name}</option>)}
+                    <select value={u.customRoleId ? `custom:${u.customRoleId}` : "viewer"} onChange={(e) => changeRole(u.id, e.target.value)}>
+                      {roleOptions}
                     </select>
                     <button className="btn small danger" onClick={() => remove(u.id)}>Remove</button>
                   </div>
@@ -198,28 +209,35 @@ export default function AdminPage({ user }: { user: AuthUser }) {
       </div>
 
       <div className="card">
-        <div className="card-head"><h2>Custom roles</h2><span className="muted">Admins can create roles and assign them to users</span></div>
+        <div className="card-head"><h2>Custom roles</h2><span className="muted">Create roles here, then assign them to users above</span></div>
         <div className="card-body">
-          <form className="form-grid" onSubmit={saveRole}>
-            <label>Role name<input value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} required placeholder="e.g. IT Support Lead" /></label>
-            <label>Description<input value={newRoleDescription} onChange={(e) => setNewRoleDescription(e.target.value)} placeholder="Optional" /></label>
-            <label className="switch-row">
-              <input type="checkbox" checked={newRolePerms.manageRules} onChange={(e) => setNewRolePerms({ ...newRolePerms, manageRules: e.target.checked })} />
-              <span><strong>Manage monitoring rules</strong></span>
-            </label>
-            <label className="switch-row">
-              <input type="checkbox" checked={newRolePerms.valueVisibility} onChange={(e) => setNewRolePerms({ ...newRolePerms, valueVisibility: e.target.checked })} />
-              <span><strong>See monetary values</strong></span>
-            </label>
-            <label className="switch-row">
-              <input type="checkbox" checked={newRolePerms.quotationVisibility} onChange={(e) => setNewRolePerms({ ...newRolePerms, quotationVisibility: e.target.checked })} />
-              <span><strong>See quotations</strong></span>
-            </label>
-            <div className="switch-row">
-              <span><strong>Visible product groups</strong><small>Empty = all groups</small></span>
+          <form className="role-form" onSubmit={saveRole}>
+            <div className="role-form-fields">
+              <label>Role name<input value={newRoleName} onChange={(e) => setNewRoleName(e.target.value)} required placeholder="e.g. IT Support Lead" /></label>
+              <label>Description<input value={newRoleDescription} onChange={(e) => setNewRoleDescription(e.target.value)} placeholder="Optional" /></label>
+            </div>
+            <fieldset className="role-form-section">
+              <legend>Permissions</legend>
+              <div className="role-perms">
+                <label className="role-perm">
+                  <input type="checkbox" checked={newRolePerms.manageRules} onChange={(e) => setNewRolePerms({ ...newRolePerms, manageRules: e.target.checked })} />
+                  Manage monitoring rules
+                </label>
+                <label className="role-perm">
+                  <input type="checkbox" checked={newRolePerms.valueVisibility} onChange={(e) => setNewRolePerms({ ...newRolePerms, valueVisibility: e.target.checked })} />
+                  See monetary values
+                </label>
+                <label className="role-perm">
+                  <input type="checkbox" checked={newRolePerms.quotationVisibility} onChange={(e) => setNewRolePerms({ ...newRolePerms, quotationVisibility: e.target.checked })} />
+                  See quotations
+                </label>
+              </div>
+            </fieldset>
+            <fieldset className="role-form-section">
+              <legend>Visible product groups <small>Leave all unticked to allow every group</small></legend>
               <div className="chip-row">
                 {groups.map((g) => {
-                  const gid = g.productGroupId ?? -1;
+                  const gid = Number(g.id);
                   const checked = newRolePerms.productGroupIds?.includes(gid) || newRoleGroups.includes(gid);
                   return (
                     <label key={gid} className="chip-check">
@@ -236,10 +254,18 @@ export default function AdminPage({ user }: { user: AuthUser }) {
                   );
                 })}
               </div>
+            </fieldset>
+            <div className="role-form-actions">
+              <button className="btn primary" type="submit" disabled={busy}>
+                {editingRoleId == null ? "Create role" : "Save role"}
+              </button>
+              {editingRoleId != null && (
+                <button className="btn" type="button" onClick={() => {
+                  setEditingRoleId(null);
+                  setNewRoleName(""); setNewRoleDescription(""); setNewRolePerms(DEFAULT_ROLE_PERMS); setNewRoleGroups([]);
+                }}>Cancel</button>
+              )}
             </div>
-            <button className="btn primary" type="submit" disabled={busy}>
-              {editingRoleId == null ? "Create role" : "Save role"}
-            </button>
           </form>
           <div className="user-list">
             {roles.map((r) => (
@@ -248,13 +274,24 @@ export default function AdminPage({ user }: { user: AuthUser }) {
                   <strong>{r.name}</strong>
                   <span className="muted">{r.description || "Custom role"}</span>
                 </div>
-                <span className="chip">custom</span>
+                {/* What this role actually grants, so a ticked box is never a surprise. */}
+                <div className="perm-chips">
+                  <span className={`perm-chip ${r.permissions.valueVisibility ? "on" : "off"}`}>
+                    {r.permissions.valueVisibility ? "Sees values" : "No values"}</span>
+                  <span className={`perm-chip ${r.permissions.quotationVisibility ? "on" : "off"}`}>
+                    {r.permissions.quotationVisibility ? "Sees quotations" : "Orders only"}</span>
+                  {r.permissions.manageRules && <span className="perm-chip on">Manages rules</span>}
+                  <span className="perm-chip">
+                    {r.permissions.productGroupIds?.length
+                      ? r.permissions.productGroupIds.map((id) => groups.find((g) => Number(g.id) === id)?.name ?? `#${id}`).join(", ")
+                      : "All groups"}</span>
+                </div>
                 <div className="row-actions">
                   <button className="btn small" onClick={() => {
                     setEditingRoleId(r.id);
                     setNewRoleName(r.name);
                     setNewRoleDescription(r.description ?? "");
-                    setNewRolePerms({ ...ALL_PERMS, ...r.permissions });
+                    setNewRolePerms({ ...DEFAULT_ROLE_PERMS, ...r.permissions });
                     setNewRoleGroups(r.permissions.productGroupIds ?? []);
                   }}>Edit</button>
                   <button className="btn small danger" onClick={() => deleteRole(r.id)}>Delete</button>
@@ -271,16 +308,16 @@ export default function AdminPage({ user }: { user: AuthUser }) {
           <label className="switch-row">
             <input type="checkbox" checked={flags.include_quotations}
               onChange={(e) => toggle("include_quotations", e.target.checked)} />
-            <span><strong>Include quotations as well</strong>
-              <small>Off: other users see Work Orders (Order state) only. On: they also see Quotations.</small></span>
+            <span><strong>Include quotations for everyone</strong>
+              <small>Off: users see Work Orders only, unless their role has “See quotations”. On: everyone also sees Quotations.</small></span>
           </label>
           <label className="switch-row">
             <input type="checkbox" checked={flags.hide_pricing}
               onChange={(e) => toggle("hide_pricing", e.target.checked)} />
-            <span><strong>Hide pricing values from other users</strong>
-              <small>When on, charges and prices are blanked out for everyone except you.</small></span>
+            <span><strong>Hide pricing values</strong>
+              <small>On: charges and prices are hidden from everyone except you and roles with “See monetary values”. Off: everyone sees them.</small></span>
           </label>
-          <p className="note">You always keep full visibility and can change either switch at any time.</p>
+          <p className="note">You always keep full visibility. A role's own permissions (shown on each role above) take priority over these switches.</p>
         </div>
       </div>
     </div>

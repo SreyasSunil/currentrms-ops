@@ -24,21 +24,19 @@ export default function Login({
   useEffect(() => {
     api<Providers>("/auth/providers").then(setProviders).catch(() => undefined);
     const params = new URLSearchParams(window.location.search);
-    const raw = params.get("auth");
+    const code = params.get("authCode");
     const err = params.get("authError");
     if (err) setMessage(decodeURIComponent(err));
-    if (raw) {
-      try {
-        const parsed = JSON.parse(decodeURIComponent(raw)) as {
-          token: string; user: AuthUser; isNew: boolean;
-        };
-        setToken(parsed.token);
-        onSignedIn?.(parsed.user);
-        setMessage(parsed.isNew ? "Account created — awaiting super admin approval." : null);
-      } catch {
-        setMessage("Could not read the sign-in response.");
-      }
-      window.history.replaceState({}, "", window.location.pathname);
+    if (code || err) window.history.replaceState({}, "", window.location.pathname);
+    if (code) {
+      // The OAuth callback hands over a one-time code, never the token itself.
+      post<{ token: string; user: AuthUser; isNew: boolean }>("/auth/exchange", { code })
+        .then((parsed) => {
+          setToken(parsed.token);
+          onSignedIn?.(parsed.user);
+          setMessage(parsed.isNew ? "Account created — awaiting super admin approval." : null);
+        })
+        .catch((e) => setMessage(e instanceof Error ? e.message : "Could not complete sign-in."));
     }
   }, [onSignedIn]);
 

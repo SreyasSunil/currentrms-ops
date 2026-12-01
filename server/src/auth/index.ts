@@ -9,10 +9,10 @@
  * This module only manages LOCAL users and sessions. It never sends anything
  * to Current RMS — the read-only guarantee is unaffected.
  */
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { config } from "../config.js";
-import { get, run } from "../db/index.js";
+import { all, get, run } from "../db/index.js";
 import { createClerkClient, verifyToken as verifyClerkJwt } from "@clerk/backend";
 
 /** Clerk is optional — only initialised when a secret key is configured. */
@@ -63,6 +63,19 @@ export function verifyPassword(password: string, stored: string): boolean {
   return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
+/** Non-blocking variant used by the login route so scrypt never stalls the event loop. */
+export function verifyPasswordAsync(password: string, stored: string): Promise<boolean> {
+  const [salt, hash] = stored.split(":");
+  if (!salt || !hash) return Promise.resolve(false);
+  const expected = Buffer.from(hash, "hex");
+  return new Promise((resolve) => {
+    scrypt(password, salt, expected.length, (err, actual) => {
+      if (err) { resolve(false); return; }
+      resolve(expected.length === actual.length && timingSafeEqual(expected, actual));
+    });
+  });
+}
+
 export function createSession(userId: number): string {
   const token = randomBytes(32).toString("hex");
   const now = Date.now();
@@ -103,6 +116,8 @@ async function verifyClerkToken(token: string): Promise<User | null> {
     ?? clerkUser.emailAddresses[0];
   const email = primary?.emailAddress;
   if (!email) return null;
+  // Never attach a Clerk identity to a local account through an unverified address.
+  if (primary?.verification?.status !== "verified") return null;
   const existing = findByEmail(email);
   if (existing) {
     // Reflect Clerk's display details without touching our role/status.
@@ -241,9 +256,24 @@ export function bootstrapSuperAdmin(): void {
 export function upsertOAuthUser(info: {
   email: string; name?: string | null; avatarUrl?: string | null;
   provider: "microsoft" | "google"; providerId: string;
+  /** True only when the provider vouches that the address belongs to this person. */
+  emailVerified?: boolean;
 }): { user: User; isNew: boolean } {
   const existing = findByEmail(info.email);
   if (existing) {
+    // Linking an SSO identity to an existing account hands over that account's
+    // role, so it is only allowed for a verified address, never onto a local
+    // password account, and never onto an account already tied to another identity.
+    if (existing.provider === "password") {
+      throw new Error("This email belongs to a local account. Sign in with your password instead.");
+    }
+    const linked = get<{ provider_id: string | null }>("SELECT provider_id FROM users WHERE id = ?", [existing.id]);
+    if (linked?.provider_id && linked.provider_id !== info.providerId) {
+      throw new Error("This email is already linked to a different sign-in identity.");
+    }
+    if (!linked?.provider_id && !info.emailVerified) {
+      throw new Error(`Your ${info.provider} account did not confirm this email address, so it cannot be linked.`);
+    }
     // Do not downgrade a super admin or change an assigned role.
     run(
       "UPDATE users SET name = COALESCE(?, name), avatar_url = COALESCE(?, avatar_url), provider = ?, provider_id = ? WHERE id = ?",
@@ -282,16 +312,51 @@ const BUILTIN_PERMISSIONS: Record<Role, RolePermissions> = {
   viewer: { valueVisibility: false, quotationVisibility: false, productGroupIds: null, manageRules: false },
 };
 
+/**
+ * Normalise a stored product-group list. `null`, a missing value or an empty
+ * list all mean "every group" — matching the Admin UI ("Empty = all groups").
+ * Restricting a role to no groups at all is not a meaningful setting.
+ */
+export function normalizeGroupIds(raw: unknown): number[] | null {
+  if (!Array.isArray(raw)) return null;
+  const ids = Array.from(new Set(raw.map(Number).filter((n) => Number.isInteger(n) && n > 0)));
+  return ids.length ? ids : null;
+}
+
+/** Parse a custom role's stored permission JSON into a complete, normalised object. */
+export function parsePermissions(json: string | null | undefined): RolePermissions | null {
+  if (!json) return null;
+  try {
+    const p = JSON.parse(json) as Record<string, unknown>;
+    if (!p || typeof p !== "object") return null;
+    return {
+      valueVisibility: Boolean(p.valueVisibility),
+      quotationVisibility: Boolean(p.quotationVisibility),
+      productGroupIds: normalizeGroupIds(p.productGroupIds),
+      manageRules: Boolean(p.manageRules),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Rewrite stored custom roles into the normalised shape (e.g. `[]` → `null`). */
+export function normalizeStoredRoles(): void {
+  for (const r of all<{ id: number; permissions: string }>("SELECT id, permissions FROM custom_roles")) {
+    const parsed = parsePermissions(r.permissions);
+    if (!parsed) continue;
+    const next = JSON.stringify(parsed);
+    if (next !== r.permissions) run("UPDATE custom_roles SET permissions = ? WHERE id = ?", [next, r.id]);
+  }
+}
+
 export function effectivePermissions(user?: User | null): RolePermissions {
   if (!user) return BUILTIN_PERMISSIONS.viewer;
   if (user.role === "super_admin") return BUILTIN_PERMISSIONS.super_admin;
   if (user.custom_role_id != null) {
     const row = get<{ permissions: string }>("SELECT permissions FROM custom_roles WHERE id = ?", [user.custom_role_id]);
-    if (row) {
-      try {
-        return { ...BUILTIN_PERMISSIONS.viewer, ...JSON.parse(row.permissions) } as RolePermissions;
-      } catch { /* fall through to built-in */ }
-    }
+    const parsed = parsePermissions(row?.permissions);
+    if (parsed) return parsed;
   }
   return BUILTIN_PERMISSIONS[user.role] ?? BUILTIN_PERMISSIONS.viewer;
 }
@@ -331,7 +396,7 @@ export function scopeRows<T extends Record<string, unknown>>(rows: T[], user?: U
 const PRICE_KEYS = new Set([
   "charge_total", "chargeTotal", "price", "unit_price", "unit_charge", "unit_base_charge",
   "charge_excluding_tax_total", "charge_including_tax_total", "rental_charge_total",
-  "sale_charge_total", "totalActiveValue", "rate",
+  "sale_charge_total", "totalActiveValue", "activeValueByCurrency", "valueByCurrency", "rate",
 ]);
 
 /**
@@ -365,6 +430,8 @@ export function hidePrices<T>(value: T, user?: User | null): T {
 const pendingStates = new Map<string, { provider: string; expires: number }>();
 
 function stateToken(provider: string): string {
+  const now = Date.now();
+  for (const [key, entry] of pendingStates) if (entry.expires <= now) pendingStates.delete(key);
   const state = randomBytes(16).toString("hex");
   pendingStates.set(state, { provider, expires: Date.now() + 10 * 60 * 1000 });
   return state;
@@ -440,22 +507,33 @@ async function exchangeCode(
 async function fetchProfile(
   provider: "microsoft" | "google",
   accessToken: string,
-): Promise<{ email: string; name: string | null; id: string; avatarUrl: string | null }> {
+): Promise<{ email: string; name: string | null; id: string; avatarUrl: string | null; emailVerified: boolean }> {
   const url = provider === "microsoft"
     ? "https://graph.microsoft.com/oidc/userinfo"
     : "https://openidconnect.googleapis.com/v1/userinfo";
   const res = await fetch(url, { headers: { Authorization: `Bearer ${accessToken}` } });
   if (!res.ok) throw new Error(`Could not read ${provider} profile (${res.status}).`);
   const p = await res.json() as {
-    email?: string; preferred_username?: string; name?: string; sub?: string; id?: string; picture?: string;
+    email?: string; email_verified?: boolean | string; preferred_username?: string;
+    name?: string; sub?: string; id?: string; picture?: string;
   };
   const email = p.email || p.preferred_username;
   if (!email) throw new Error(`No email address was shared by ${provider}.`);
+  // Google states verification explicitly. Microsoft does not, so an address
+  // only counts as verified when it is the `email` claim from a pinned tenant
+  // (multi-tenant "common" lets anyone mint any address in their own tenant).
+  const tenant = config.auth.microsoft.tenantId.toLowerCase();
+  const pinnedTenant = !["common", "organizations", "consumers"].includes(tenant);
+  const emailVerified = provider === "google"
+    ? p.email_verified === true || p.email_verified === "true"
+    : Boolean(p.email) && pinnedTenant;
+  if (!p.sub && !p.id) throw new Error(`No account identifier was shared by ${provider}.`);
   return {
     email,
     name: p.name ?? null,
-    id: p.sub ?? p.id ?? email,
+    id: (p.sub ?? p.id) as string,
     avatarUrl: p.picture ?? null,
+    emailVerified,
   };
 }
 
@@ -469,7 +547,7 @@ export async function completeOAuth(
   const profile = await fetchProfile(provider, accessToken);
   const { user, isNew } = upsertOAuthUser({
     email: profile.email, name: profile.name, avatarUrl: profile.avatarUrl,
-    provider, providerId: profile.id,
+    provider, providerId: profile.id, emailVerified: profile.emailVerified,
   });
   if (user.status === "rejected") throw new Error("This account has been declined by the administrator.");
   return { user, isNew, token: createSession(user.id) };

@@ -362,10 +362,16 @@ export function loadDataset(options: {
       if (kept.length > 0) itemsById.set(key, kept);
       else itemsById.delete(key);
     }
+    // Strict isolation (same rule as the API): an opportunity is in scope only
+    // when it has at least one product line from an allowed group.
     rowsFinal = rows.filter((r) => {
       const items = itemsById.get(Number(r.id));
-      if (!items || items.length === 0) return true;
-      return items.some((it) => it.item_type !== "Product" || it.product_id == null || visibleItem(it));
+      if (!items) return false;
+      return items.some((it) => {
+        if (it.item_type !== "Product" || it.product_id == null) return false;
+        const gid = products.get(it.product_id)?.product_group_id ?? it.product_group_id ?? null;
+        return gid != null && allowedSet.has(gid);
+      });
     });
   }
 
@@ -510,6 +516,7 @@ function raiseNotifications(
       type: "rule_new_match",
       ruleId: rule.id,
       opportunityId: newIds.length === 1 ? newIds[0] : null,
+      opportunityIds: newIds,
       title: `${rule.name}: ${newIds.length} new match${newIds.length === 1 ? "" : "es"}`,
       body: newIds.slice(0, 20).map((id) => label(dataset, id)).join("\n"),
     });
@@ -519,6 +526,7 @@ function raiseNotifications(
       type: "rule_no_longer_matching",
       ruleId: rule.id,
       opportunityId: droppedIds.length === 1 ? droppedIds[0] : null,
+      opportunityIds: droppedIds,
       title: `${rule.name}: ${droppedIds.length} no longer match${droppedIds.length === 1 ? "es" : ""}`,
       body: droppedIds.slice(0, 20).map((id) => label(dataset, id)).join("\n"),
     });
@@ -558,7 +566,10 @@ export function evaluateRuleById(
 ): RuleMatchResult | null {
   const rule = getRule(id);
   if (!rule) return null;
-  const dataset = loadDataset({ timeZone: options.timeZone, now: options.now, allowedStates: options.allowedStates });
+  const dataset = loadDataset({
+    timeZone: options.timeZone, now: options.now,
+    allowedStates: options.allowedStates, allowedProductGroups: options.allowedProductGroups,
+  });
   return evaluateRule(rule, dataset, options);
 }
 

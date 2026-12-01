@@ -45,6 +45,8 @@ export interface Config {
     lookbackMonths: number;
     /** Full retention window used by the one-time historical backfill. */
     historyMonths: number;
+    /** Max opportunities whose line items are fetched per sync run. */
+    itemsPerRun: number;
   };
   auth: {
     superAdminEmail: string;
@@ -81,6 +83,7 @@ export const config: Config = {
     perPage: 100, // Current RMS maximum
     lookbackMonths: Math.max(1, int("RECENT_LOOKBACK_MONTHS", int("LOOKBACK_MONTHS", 2))),
     historyMonths: Math.max(1, int("HISTORY_MONTHS", 120)),
+    itemsPerRun: Math.max(1, int("SYNC_ITEMS_PER_RUN", 1500)),
   },
   auth: {
     superAdminEmail: str("SUPER_ADMIN_EMAIL"),

@@ -109,6 +109,16 @@ const COLUMN_ADDITIONS: ReadonlyArray<{ table: string; column: string; ddl: stri
     column: "custom_role_id",
     ddl: "custom_role_id INTEGER",
   },
+  {
+    table: "opportunities",
+    column: "items_synced_at",
+    ddl: "items_synced_at TEXT",
+  },
+  {
+    table: "notifications",
+    column: "opportunity_ids",
+    ddl: "opportunity_ids TEXT",
+  },
 ];
 
 function ensureColumns(db: DatabaseSync): void {

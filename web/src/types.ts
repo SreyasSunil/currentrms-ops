@@ -23,6 +23,9 @@ export interface Opportunity {
 export interface Notification {
   id: number; type: string; title: string; body: string | null;
   read: number; created_at: string;
+  /** Jobs this notice is about (scoped to the viewer); the first 25. */
+  jobs?: Array<{ id: number; number: string | null; subject: string | null; starts_at: string | null }>;
+  jobCount?: number;
 }
 
 export interface CustomRolePermissions {
@@ -37,16 +40,19 @@ export interface CustomRole {
   name: string;
   description: string | null;
   permissions: CustomRolePermissions;
-  builtin: boolean;
   created_at?: string;
   updated_at?: string;
 }
+
+/** How many jobs have their line items synced (product data is partial until equal). */
+export interface ItemsCoverage { fetched: number; total: number }
 
 export interface Meta {
   connected: boolean; subdomain: string | null; baseUrl: string;
   timeZone: string | null; lastSuccessfulSync: string | null;
   windowStart: string | null; lookbackMonths: number; historyMonths: number;
   historyBackfilledAt: string | null; syncRunning: boolean;
+  itemsCoverage: ItemsCoverage;
   counts: Record<string, number>;
 }
 
@@ -81,6 +87,8 @@ export interface ColumnDef<T = Record<string, unknown>> {
   /** Default visibility. Optional columns start hidden. */
   optional?: boolean;
   render?: (row: T) => ReactNode;
+  /** Plain value for CSV export; defaults to the raw field (dates formatted). */
+  exportValue?: (row: T) => string | number | null;
 }
 
 /** Timezone used for all date display; set from /api/meta on app load. */
@@ -126,7 +134,8 @@ export const isMoneyVisible = () => localStorage.getItem("currentrms.moneyVisibl
 
 export const money = (v: number | null, currency = "AED"): string => {
   if (v == null) return "—";
-  if (!isMoneyVisible()) return "••••";
+  // Reads as intentional, not as a loading glitch; "Values" in the top bar reveals it.
+  if (!isMoneyVisible()) return "Hidden";
   try {
     return v.toLocaleString(undefined, { style: "currency", currency, maximumFractionDigits: 0 });
   } catch {

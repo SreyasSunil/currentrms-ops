@@ -4,6 +4,9 @@
 > Current RMS Monitoring & Operations Dashboard project so that another AI
 > agent model can pick up the work, understand the architecture, and continue
 > without re-deriving context.
+>
+> Last updated: **2026-12-01 (evening)**. Section 11 lists everything changed
+> in the latest session; sections 4–9 already reflect it.
 
 ---
 
@@ -15,17 +18,22 @@
   by a local sync copy. **Never write back to Current RMS.**
 - **Business rules encoded in the product:**
   - A **Work Order ≡ Opportunity with `state === 3`** (Order state).
-  - States: 0 Inquiry, 1 Draft, 2 Quotation, 3 Order.
-  - Statuses: 0 Open, 1 Provisional, 5 Reserved, 20 Active, 40 Completed, 50
-    Canceled, 60 Lost, 70 Dead, 80 Postponed.
-  - Product groups derived via `opportunity_items.item_id → products.product_group_id`.
+  - States: 0 Inquiry, 1 Draft, 2 Quotation, 3 Order. Only 2 and 3 are synced.
+  - **Opportunity `status` (Open / Provisional / Reserved / …) is NOT reliable**
+    in this Current RMS account: every synced job is Open/Provisional/Reserved,
+    even 2024 jobs; none are Completed/Cancelled/Lost/Dead. The product owner
+    confirmed status is not used properly, so **the app no longer uses status
+    for any KPI, filter, column or exclusion** — split by `state` only. The
+    column is still stored; don't build features on it.
+  - Product groups derived via `opportunity_items` → `products.product_group_id`
+    (falling back to the item's own `product_group_id`).
 
 ## 2. Tech stack
 
 | Layer | Stack |
 |---|---|
-| Frontend | React + TypeScript + Vite, Tailwind CSS, shadcn-style components (local), Recharts, lucide-style icons (local), no backend proxy secrets |
-| Backend | Node + TypeScript + Express |
+| Frontend | React + TypeScript + Vite, plain CSS (`web/src/*.css`, theme tokens on `:root` / `[data-theme="dark"]`), Recharts, local icons; Clerk (`@clerk/react`) optional |
+| Backend | Node + TypeScript + Express (`tsx watch` in dev) |
 | Storage | SQLite via built-in `node:sqlite` (`DatabaseSync`) — local file `data/currentrms-ops.sqlite` |
 | External | Current RMS REST API (GET-only transport) |
 
@@ -37,133 +45,298 @@
 2. **Credentials:** only server `.env`; never sent to frontend.
 3. **No invented fields/endpoints:** if data is unavailable, show
    “unavailable” — never fabricate.
+4. **Never return `raw` columns to the client.** `opportunities.raw` and
+   `opportunity_items.raw` hold the full Current RMS payload as a JSON
+   *string*; `hidePrices` blanks named keys only and cannot see inside it, so
+   returning `raw` leaks prices to users without value permission. Select
+   explicit columns (see `OPP_COLS` and `visibleItems` in `routes.ts`).
 
-## 4. Current feature state (as of latest session)
+## 4. Current feature state
 
 ### 4.1 Sync
 - Two-phase design:
-  - Routine: `RECENT_LOOKBACK_MUTES` env (`RECENT_LOOKBACK_MONTHS`, default **2**) rolling window.
+  - Routine: `RECENT_LOOKBACK_MONTHS` (default **2**) rolling window.
   - Historical backfill: `HISTORY_MONTHS` (default **120**) via
-    `POST /api/sync/backfill`, `mode: "backfill"`.
-- Scheduler every `SYNC_INTERVAL_MINUTES` (15) via `server/src/sync/engine.ts`.
-- `sync_runs` tracks `pages_fetched`, `records_seen`, `records_upserted`,
-  `total_pages`, `total_records`, duration, error; `GET /api/sync/status` computes `percent`.
+    `POST /api/sync/backfill`; reruns automatically while
+    `history_backfilled_months` < `HISTORY_MONTHS`.
+- Scheduler every `SYNC_INTERVAL_MINUTES` (15) via `server/src/sync/engine.ts`;
+  one lock inside `runSync`; `POST /sync` and `/sync/backfill` return 202 and
+  run in the background. Leftover `running` rows become `interrupted` at startup.
+- **Runs are long**: members ≈ 2.5 min, products ≈ 1.7 min, the opportunities
+  phase can run > 1 h (1 300+ pages). In dev, every `tsx watch` restart
+  interrupts the running sync — expect many `interrupted` rows during development.
+- **Line items** are fetched per opportunity, newest first, `SYNC_ITEMS_PER_RUN`
+  per run (default 1500). At last check only **3 990 of 32 587** jobs (≈12%)
+  had items. Product usage, product-group rules and department-restricted views
+  are partial until this reaches 100%; the UI shows a coverage note (§4.6).
+- `sync_runs` tracks pages/records/totals/duration/error; `GET /api/sync/status`
+  computes `percent`.
 
 ### 4.2 Data display / dates
-- Stored as raw UTC ISO strings; displayed as **DD/MM/YYYY HH:MM** in
-  `CURRENT_RMS_TIME_ZONE` (Asia/Dubai) via `Intl.DateTimeFormat`.
-- Filters compare **calendar days** via `dayKey` / `inDayRange` /
-  `displayDateTime` in `server/src/domain/display.ts`.
+- Stored as raw UTC ISO strings; displayed as **DD/MM/YYYY HH:MM** in the
+  operating timezone via `Intl.DateTimeFormat`.
+- **`CURRENT_RMS_TIME_ZONE` is currently empty in `.env`**, so the server falls
+  back to the machine zone (Asia/Dubai on this PC). Set it explicitly before
+  deploying anywhere else.
+- Filters compare **calendar days** via `dayKey` / `inDayRange` in
+  `server/src/domain/display.ts`, built on `calendarDay` in `domain/duration.ts`.
+- Performance-critical (§4.7): the Intl formatter, the resolved timezone and
+  calendar days are cached in `duration.ts`.
 
 ### 4.3 Dashboard
 - Time scopes: `all`, `today`, `tomorrow`, `next_7_days`, `next_30_days`,
-  **`this_month`** (added last session), `this_week`, `next_week`,
-  `this_year`, plus custom `from`/`to`.
-- Charts: Opportunities by state; Jobs by delivery country (now **bar chart, top 8 + list**); Jobs by month; Upcoming next.
-- KPIs: total opportunities, active, work orders, upcoming jobs, total active
-  value (admin-gated), average duration, duration unavailable.
+  `this_month`, `this_week`, `next_week`, `this_year` (UI default), custom `from`/`to`.
+- KPI tiles (counts by **state** only): Total opportunities, Work orders,
+  Quotations, Upcoming jobs. (Removed: “Active” — always equal to total because
+  status is unreliable — and “Average duration” — no data for any job.)
+- **Value by currency** card (only for users who may see values): one row per
+  currency, Work orders vs Quotations in compact form (exact value on hover),
+  split bar, top 5 + “Show all”. Currencies are never added together. API field
+  `kpis.valueByCurrency = { orders: [{currency,total}], quotations: [...] }`
+  (replaces `activeValueByCurrency`; in `PRICE_KEYS`, so `null` for users
+  without value permission). Users without value permission get the
+  “Opportunities by state” chart in that slot instead.
+- **Jobs by delivery country**: ranked list with bars, count and % (replaced the
+  bar chart whose long labels overlapped).
+- Jobs by month chart; “Coming up next” table (Stage chip instead of the old
+  status dot; rows open the detail drawer).
+- `kpis.itemsCoverage = { fetched, total }` drives the line-item coverage note.
+- Date range label shown as DD/MM/YYYY.
 
-### 4.4 Auth & permissions (UPDATED last session)
+### 4.4 Auth & permissions
 - Local users table: `users` (id, email, name, avatar_url, provider, role,
   `custom_role_id`, status, created_at, approved_at) + `sessions`.
-- Built-ins: `super_admin`, `admin`, `viewer`.
-- Custom roles: new `custom_roles` table (id, name, description, permissions
-  JSON, created_at, updated_at); users may point to one via `custom_role_id`.
-- Permission shape (`RolePermissions`):
-  - `valueVisibility: boolean`
-  - `quotationVisibility: boolean`
-  - `productGroupIds: number[] | null` (null = all)
-  - `manageRules: boolean`
-- Helpers in `server/src/auth/index.ts`:
-  - `effectivePermissions(user)`
-  - `allowedProductGroups(user)`
-  - `allowedStates(user)` (super admin sees 0–3; others 3 by default; quotations
-    if `include_quotations` setting OR role allows)
-  - `hidePrices(value, user)`
-  - `scopeRows(rows, user)`
-- New endpoints: `GET/POST/PUT/DELETE /api/auth/admin/roles`, plus
-  `POST /api/auth/admin/users/:id/role` now accepts `{ role, customRoleId }`.
+- **Access model (simplified this session):**
+  - **Super Admin** = the owner only; never assignable.
+  - **Viewer** = built-in read-only default.
+  - **Custom roles** created by the super admin (`custom_roles` table).
+  - The built-in `admin` role is **no longer assignable** anywhere (account
+    creation, approval, role change). It still exists in the `Role` type and
+    `BUILTIN_PERMISSIONS` for backward compatibility; no user currently has it.
+- Permission shape (`RolePermissions`): `valueVisibility`, `quotationVisibility`,
+  `productGroupIds: number[] | null` (null = all), `manageRules`.
+- **New custom roles default to `valueVisibility: false` and
+  `quotationVisibility: false`** (`DEFAULT_ROLE_PERMS` in `AdminPage.tsx`).
+  Previously the form defaulted both to `true`, which silently granted values.
+- **Precedence:** a role's own permission wins over the global Admin switches.
+  `hide_pricing` (on) hides prices from everyone except the super admin and
+  roles with `valueVisibility`; `include_quotations` (off) limits users to
+  Orders unless their role has `quotationVisibility`. Admin UI wording now says so.
+- Helpers in `server/src/auth/index.ts`: `effectivePermissions`,
+  `allowedProductGroups`, `allowedStates`, `hidePrices`, `scopeRows`;
+  visibility for opportunity endpoints comes from `server/src/auth/scope.ts`
+  (`visibilityFor`).
+- **Clerk tokens:** Clerk session JWTs live ~60 s. `web/src/api.ts` has
+  `setTokenProvider()`; `ClerkGate.tsx` registers Clerk's `getToken` after
+  sign-in so every request gets a current (auto-refreshed) token, and a 401 is
+  retried once with `skipCache: true` before signing out. Local password
+  sign-in uses long-lived opaque session tokens and no provider.
 
-### 4.5 Department isolation (NEW last session)
-- Enforced in API responses:
-  - opportunities lists (`allOpportunities`),
-  - `/api/products` (allowed groups),
-  - `/api/product-groups` (allowed groups),
-  - `/api/products/:id/jobs` (allowed groups),
-  - `/api/opportunities/:id` items,
-  - `/api/filters` (states + groups),
-  - rules evaluation (`loadDataset({ allowedStates, allowedProductGroups })`).
+### 4.5 Department isolation
+- Enforced in API responses: opportunity lists, `/api/products`,
+  `/api/product-groups`, `/api/products/:id/jobs`, `/api/opportunities/:id`
+  items, `/api/filters`, rule results, notifications (scoped per user).
+- A restricted user sees an opportunity only if it has a synced product line
+  from one of their groups — so isolation coverage depends on line-item sync
+  coverage (§4.1).
 - Text / ungrouped line items remain visible.
 
 ### 4.6 Frontend
 - Pages/nav: Dashboard, Opportunities, Work Orders, Upcoming Jobs, Product
-  Monitoring, Product Groups, Monitoring Rules, Notifications, Sync Logs,
-  Settings, Admin.
-- `web/src/DataTable.tsx`: unified table (sort, per-tableId localStorage
-  persistence, column picker with reorder, skeleton/empty/pagination, row
-  checkbox + header select-all + Rows 25/50/100/Full).
-- `web/src/DateRange.tsx`: staged draft + Apply/Clear, dual-month calendar
-  picker via portal, outside-click/Escape discard.
-- `web/src/hooks.ts`: `useLoad` stale-while-revalidate.
-- `web/src/Skeleton.tsx`, `web/src/Toggle.tsx`, `web/src/types.ts`.
-- Admin page now includes Custom roles management UI.
+  Monitoring, Product Groups, Monitoring Rules, Notifications (red **unread
+  badge**), Synchronization Logs, Settings, Admin (super admin only).
+- `web/src/DataTable.tsx`: unified table (sort, per-tableId persistence, column
+  picker, skeleton/empty/pagination, row selection, Rows 25/50/100/Full) plus:
+  - `onRowClick` — clickable + keyboard-activatable rows (inputs/links/buttons
+    inside a row keep their own behaviour);
+  - `exportName` / `fetchAllForExport` — **Export CSV** of the visible columns
+    for *all* rows matching the current filters (UTF-8 BOM for Excel/Arabic,
+    CRLF, quoting, formula-injection guard). `ColumnDef.exportValue` overrides
+    the exported value.
+- `web/src/OpportunityDetail.tsx` (new): `OpportunityDrawer` / `DetailView`
+  used everywhere a job is listed — facts (customer, stage, starts/ends, setup,
+  show, de-rig, venue, owner, reference, value if allowed), line items by
+  product group or title group, and **“Open in Current RMS ↗”**
+  (`https://<subdomain>.current-rms.com/opportunities/<id>`, subdomain from
+  `/api/meta`). `RulesPage.tsx` imports it instead of keeping its own copy.
+- `web/src/CoverageNote.tsx` (new): line-item coverage note on Dashboard,
+  Product Monitoring, Product Groups and Monitoring Rules; hides itself at 100%.
+- Opportunities / Work Orders: default sort **“upcoming first”** (today and
+  future soonest first, then past newest first; API `sort=upcoming`); clicking
+  a column sorts normally and a third click returns to the default. Filters:
+  stage, delivery country, owner, **product group** (API `group=<id>`), date range.
+- Notifications page: each notice lists its jobs as clickable rows (opens the
+  drawer); “No longer matching” notices hidden behind a toggle (preference
+  stored per browser). Older notices without stored ids are resolved from the
+  “Q012345 — subject” lines of their text.
+- Admin: Access control (Viewer + custom roles in every role dropdown), Custom
+  roles (own `role-form` layout, pill checkboxes per product group, Cancel while
+  editing, **permission chips** on each role row), Global data visibility.
+- Masked money renders “Hidden” (was `••••`). Sidebar footer shows “Super
+  Admin” / “Custom role” / “Viewer”.
+- Two local data hooks exist: `useLoad` in `App.tsx` and `useLoader` in
+  `RulesPage.tsx` (besides the one in `hooks.ts`). Their `reload` is wrapped in
+  `useCallback` — it is used in effect dependencies (Settings polling).
+
+### 4.7 Performance (server)
+- `cachedOpportunityRows()` in `routes.ts` keeps all opportunity rows in memory
+  (frozen objects; callers must copy, never mutate). Change signal: a 2 ms
+  query over `sync_runs` for `opportunities`, `members` and `opportunity_items`
+  only; 5-min TTL safety net. **While a sync is running, rows are rebuilt at
+  most every 30 s**; when it ends they refresh immediately.
+- Measured: dashboard 7–8 s → ~0.1–0.2 s (≈0.85 s on a cold cache); upcoming
+  2.3 s → ~45 ms; lists ~50–180 ms even during a sync.
+- Root causes fixed: a new `Intl.DateTimeFormat` per row, `resolveTimeZone`
+  hitting the OS lookup per row (empty `CURRENT_RMS_TIME_ZONE`), and reloading
+  32k rows per request.
+- `/api/meta` takes the opportunity count and `itemsCoverage` from the cache.
 
 ## 5. API endpoint inventory (server/src/api/routes.ts, auth in authRoutes.ts)
 
 Public/health: `GET /health`.
-Auth: `GET /api/auth/providers`, `POST /api/auth/login`,
+Auth: `GET /api/auth/providers`, `POST /api/auth/login`, `POST /api/auth/exchange`,
 `POST /api/auth/logout`, `GET /api/auth/me`, admin:
-`GET /api/auth/admin/users`, `POST /api/auth/admin/users`,
-`POST /api/auth/admin/users/:id/approve|reject|role`, `DELETE /api/auth/admin/users/:id`,
-`GET|POST /api/auth/admin/roles`, `PUT|DELETE /api/auth/admin/roles/:id`,
+`GET /api/auth/admin/users` (now includes `customRoleId`),
+`POST /api/auth/admin/users` (`{ email, password, name, customRoleId? }` — always Viewer base),
+`POST /api/auth/admin/users/:id/approve` (`{ customRoleId? }`),
+`POST /api/auth/admin/users/:id/reject`,
+`POST /api/auth/admin/users/:id/role` (`{ customRoleId: number | null }`; null = plain Viewer),
+`DELETE /api/auth/admin/users/:id`,
+`GET|POST /api/auth/admin/roles` (real custom roles only — the old fake
+Super Admin/Admin/Viewer entries with ids 0/-1/-2 are gone),
+`PUT|DELETE /api/auth/admin/roles/:id` (duplicate names → 409 with a readable
+message; “Super Admin” / “Viewer” are reserved → 400),
 `GET|PUT /api/auth/admin/settings`.
-Data: `GET /api/meta`, `GET /api/settings`, `GET /api/filters`, `POST /api/sync`,
-`POST /api/sync/backfill`, `GET /api/sync/status`, `GET /api/sync/runs`,
-`GET /api/errors`, `GET /api/dashboard`, `GET /api/opportunities`,
-`GET /api/opportunities/:id`, `GET /api/work-orders`, `GET /api/upcoming`,
+Data: `GET /api/meta` (+ `itemsCoverage`), `GET /api/settings`, `GET /api/filters`
+(no `statuses` any more), `POST /api/sync`, `POST /api/sync/backfill`,
+`GET /api/sync/status`, `GET /api/sync/runs`, `GET /api/errors`,
+`GET /api/dashboard`, `GET /api/opportunities` (`sort=upcoming`, `group=<id>`),
+`GET /api/opportunities/:id` (explicit columns, no `raw`),
+`GET /api/work-orders`, `GET /api/upcoming` (state only, no status exclusion),
 `GET /api/products`, `GET /api/products/:id/image`, `GET /api/products/:id/jobs`,
 `GET /api/product-groups`, `GET /api/rules`, `POST /api/rules`,
 `GET|PUT|DELETE /api/rules/:id`, `POST /api/rules/:id/evaluate`,
 `POST /api/rules/evaluate-all`, `GET /api/rules/:id/matches`,
 `GET /api/rules/:id/matches/detail`, `GET /api/rules/:id/preview`,
-`GET /api/notifications`, `POST /api/notifications/:id/read`,
-`POST /api/notifications/read-all`, `DELETE /api/notifications/:id`.
+`GET /api/notifications` (each item now has `jobs[]` (≤25, scoped) and `jobCount`),
+**`GET /api/notifications/unread-count`** (new; excludes “no longer matching”),
+`POST /api/notifications/:id/read`, `POST /api/notifications/read-all`,
+`DELETE /api/notifications/:id`.
 
 ## 6. Local DB tables (SQLite)
 
 `users`, `sessions`, `opportunities`, `opportunity_items`, `products`,
 `product_groups`, `members`, `projects`, `activities`, `monitoring_rules`,
 `rule_matches`, `notifications`, `sync_runs`, `api_errors`, `app_settings`,
-`product_usage`, **`custom_roles`** (new).
+`product_usage`, `custom_roles`. No schema changes in the latest session.
 
 ## 7. Testing & verification commands
 
 - `npm run typecheck` (server + web), `npm run build`, `npm test -w server`
-  (164 unit tests green).
-- UI/UX, security, transport, smoke suites exist in `server/tests/`.
-- Browser console should stay error-free; dev servers: API `http://localhost:4000`,
-  web dev `https://localhost:5173` / LAN `https://192.168.10.8:5173`; API also
-  serves built web on `:4000`.
+  (**172** unit tests green).
+- UI/UX, security, transport, smoke scripts live in `server/src/cli/`
+  (`npm run smoke|security|uitest|verify:transport -w server`).
+- Dev servers: API `http://localhost:4000` (also serves the **built** web app —
+  run `npm run build -w web` after frontend edits), web dev
+  `https://localhost:5173` / LAN `https://192.168.10.8:5173` (self-signed cert;
+  `trust-cert.cmd` installs it). `.claude/launch.json` defines `api` and `web`
+  preview configs.
+- Windows notes: files mix CRLF/LF line endings — prefer exact-string edits
+  over offset/regex scripting; the `python` alias opens the Microsoft Store
+  and hangs, use node for scripting.
 
 ## 8. Operational state / credentials
 
-- Super admin: `admin@currentrms.local` / `Admin@23` (hash synced from `.env`;
-  `npm run admin:reset-password -w server`).
+- Super admin: email and password come from `SUPER_ADMIN_EMAIL` /
+  `SUPER_ADMIN_PASSWORD` in `.env` (never write them in docs; hash synced from
+  `.env`; `npm run admin:reset-password -w server`).
 - Env keys: `RECENT_LOOKBACK_MONTHS`, `HISTORY_MONTHS`, `SYNC_MAX_PAGES`,
-  `SYNC_INTERVAL_MINUTES`, `CURRENT_RMS_TIME_ZONE`, `SUPER_ADMIN_EMAIL`,
-  `SUPER_ADMIN_PASSWORD`, etc.
-- Live API state at last check: connected, tz Asia/Dubai, counts
-  opportunities 11481 / products 8728 / groups 19 / rules 9 / notifications 48.
+  `SYNC_INTERVAL_MINUTES`, `SYNC_ITEMS_PER_RUN`, `CURRENT_RMS_TIME_ZONE`
+  (currently empty — see §4.2), `SUPER_ADMIN_EMAIL`, `SUPER_ADMIN_PASSWORD`, etc.
+- Data at last check: 32 587 opportunities (20 762 quotations / 11 820 orders),
+  8 728 products (6 813 active), 19 product groups, 9 rules, 48 notifications,
+  line items for ≈12% of jobs.
+- Users: Super Admin (owner); three Viewers on custom roles
+  **Audio Incharge** (2 users) and **IT Incharge** (1 user). Both roles have
+  **values OFF** (turned off at the owner's request), quotations ON, one
+  product group each.
 
 ## 9. Known issues / pending
 
-- Browser tool intermittently returned 502/blank pages (proxy/tunnel); API and
-  build were verified via HTTP instead.
-- Backfill/scheduler completion to be monitored.
+- **Rule alerts outside the app (P1 #6) not built** — waiting on the owner's
+  choice: email (needs SMTP settings in `.env`) or Microsoft Teams (needs an
+  incoming-webhook URL).
+- **Clerk token fix not verified end to end** (the agent cannot sign in with
+  Clerk). Check: sign in with Clerk, wait 3–4 min, keep navigating — no sign-out.
+- Line-item coverage ≈12%; product figures and department views are partial
+  until the item sync catches up.
+- Monitoring rules: some overlap/noise (“Work Orders” any-time rule matches
+  ~11k jobs; “Jobs with IT products” vs “IT gear this week”, “Jobs using
+  Lighting group” vs “Jobs with Lighting products”). Owner hasn't decided which to delete.
+- Stacked drawers (product jobs → opportunity): Escape closes both.
+- The address bar stays on `/local-login` after sign-in; pages don't change the
+  URL (no deep links / bookmarks).
+- Phone width: the full nav fills the first screen (needs a hamburger/bottom bar).
 
-## 10. Recommended next steps
+## 10. Fixes applied 2026-12-01 — earlier session (assessment P0 + P1)
 
-- Confirm backfill completion / DB state.
-- Decide final retention (yearly vs all-time).
-- Assign custom roles in Admin UI and verify department isolation live.
-- Switch default dashboard view to “This year” / “This month”.
+- **Visibility:** one helper, `server/src/auth/scope.ts` (`visibilityFor`), drives every
+  opportunity endpoint. `productGroupIds: []` is normalised to `null` (= all groups).
+- **Roles:** custom-role CRUD is super-admin only. `/auth/me` returns `permissions`.
+- **Rules:** evaluated against the full dataset after every sync that refreshed
+  opportunities or items; API results are narrowed per user. Evaluate/preview need `manageRules`.
+- **Notifications:** store `opportunity_ids`; scoped per user on read; delete needs `manageRules`.
+- **Sync:** single lock, background runs with 202, interrupted-run cleanup, automatic backfill
+  reruns, newest-first line-item fetching with `items_synced_at` change detection.
+- **Auth:** OAuth callback on `/api/auth/<provider>/callback`; one-time code exchange;
+  SSO/Clerk link only to existing verified emails; login throttling with async scrypt.
+- **Dashboard:** per-currency values (superseded in §11). `PUT /api/settings` removed.
+
+## 11. Changes in the latest session (2026-12-01, evening)
+
+Bugs fixed:
+- **Settings polling loop** — ~290 req/s to `/sync/status`: the local `useLoad`
+  (App.tsx) and `useLoader` (RulesPage.tsx) returned a new `reload` each render
+  and Settings listed it in effect deps. Wrapped in `useCallback`.
+- **Custom roles form** — layout broken (`.form-grid` overrode it; chip
+  classes unstyled; stretched button). New `role-form` layout + styles.
+- **Product-group checkboxes all toggling together** — Admin read
+  `g.productGroupId` but `/product-groups` rows use `id`; every box was `-1`.
+- **Role assignment looked broken** — `/admin/users` didn't return the custom
+  role, so the dropdown snapped back to Viewer; fake built-in role entries
+  (ids 0/-1/-2) errored when used; duplicate names surfaced a raw SQLite error.
+- **Price leak** — `/opportunities/:id` and its items returned `raw` payloads
+  (see §3.4). Now explicit columns.
+- **Sudden sign-outs** — Clerk token saved once and expiring after ~60 s (§4.4).
+- **Slow loading** — dashboard 7–8 s, and ~1 s per request during syncs (§4.7);
+  dashboard/settings/notifications no longer flash a skeleton on refresh.
+- **Values shown to users who “shouldn't” see them** — the role form defaulted
+  “See monetary values” to on; both custom roles had it. Defaults now off,
+  roles show permission chips, Admin switch text corrected, and both existing
+  roles had values turned off in the DB.
+
+Product changes (from a PM review of every page):
+- P0: dashboard speed; status removed everywhere (§1); orders vs quotations
+  value split; line-item coverage note.
+- P1: Value by currency card; ranked country list; opportunity detail drawer
+  with Current RMS link on every job list; upcoming-first default sort;
+  product-group filter; notifications with clickable jobs, unread badge and
+  hidden “no longer matching”; CSV export on Opportunities, Work Orders,
+  Upcoming, Products, Product Groups and product jobs; DD/MM/YYYY ranges;
+  product drawer titled with the product; “Hidden” for masked money; clearer
+  sidebar role label; product page wording no longer promises stock data.
+- Roles simplified to Super Admin (owner) + Viewer + custom roles (§4.4).
+
+## 12. Recommended next steps
+
+1. Owner decision on rule-alert delivery (email vs Teams), then build the digest.
+2. Verify the Clerk sign-out fix with a real Clerk account.
+3. Set `CURRENT_RMS_TIME_ZONE=Asia/Dubai` in `.env`.
+4. Let the line-item sync reach 100% (or raise `SYNC_ITEMS_PER_RUN`), then
+   re-check product usage and department isolation.
+5. Clean up duplicate/noisy monitoring rules with the owner.
+6. Remaining review items: stale-quotation report, stock / shortage monitoring
+   (needs stock-level sync), shareable URLs per page, phone navigation,
+   calendar/timeline view of upcoming jobs.
+7. Commit the work — nothing since `d460675` is committed yet (`.claude/` holds
+   the local preview config; decide whether it belongs in the repo).

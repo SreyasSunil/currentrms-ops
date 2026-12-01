@@ -11,11 +11,12 @@
 import { Router, type Request, type Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
-import { all, get, run, getSetting, setSetting } from "../db/index.js";
+import { all, get, run, getSetting } from "../db/index.js";
 import { config, publicConfig } from "../config.js";
-import { runSync, getLastSuccessfulSync, isSyncRunning } from "../sync/engine.js";
+import { startSync, getLastSuccessfulSync, isSyncRunning } from "../sync/engine.js";
 import type { SyncEntity } from "../crm/types.js";
-import { scopeRows, allowedStates, allowedProductGroups, requireManager, isSuperAdmin, type User } from "../auth/index.js";
+import { requireManager } from "../auth/index.js";
+import { visibilityFor, type Visibility } from "../auth/scope.js";
 import { resolveTimeZone, bucketKey, parseInstant, resolveDateScope } from "../domain/duration.js";
 import { inDayRange, dayKey } from "../domain/display.js";
 import { buildItemTree } from "../domain/itemTree.js";
@@ -49,7 +50,7 @@ interface ListQuery {
   page?: unknown; pageSize?: unknown; sort?: unknown; order?: unknown;
   q?: unknown; state?: unknown; status?: unknown; scope?: unknown;
   workOrdersOnly?: unknown; from?: unknown; to?: unknown;
-  country?: unknown; owner?: unknown; venue?: unknown;
+  country?: unknown; owner?: unknown; venue?: unknown; group?: unknown;
 }
 
 function intParam(v: unknown, fallback: number, min: number, max: number): number {
@@ -62,7 +63,8 @@ function listParams(req: Request) {
   return {
     page: intParam(q.page, 1, 1, 100_000),
     pageSize: intParam(q.pageSize, 25, 1, 100_000),
-    sort: typeof q.sort === "string" && SORT_COLUMNS.has(q.sort) ? q.sort : "starts_at",
+    // "upcoming" (the list default): today and future jobs soonest first, then past jobs newest first.
+    sort: typeof q.sort === "string" && (SORT_COLUMNS.has(q.sort) || q.sort === "upcoming") ? q.sort : "starts_at",
     order: q.order === "desc" ? "DESC" : "ASC",
     search: typeof q.q === "string" ? q.q.trim().toLowerCase() : "",
     state: q.state !== undefined ? Number(q.state) : null,
@@ -73,13 +75,26 @@ function listParams(req: Request) {
     country: typeof q.country === "string" && q.country ? q.country : null,
     owner: q.owner !== undefined && q.owner !== "" ? Number(q.owner) : null,
     venue: q.venue !== undefined && q.venue !== "" ? Number(q.venue) : null,
+    group: q.group !== undefined && q.group !== "" && Number.isInteger(Number(q.group)) ? Number(q.group) : null,
   };
+}
+
+/** Ids of opportunities with at least one line item in the product group. */
+function opportunityIdsWithGroup(groupId: number): Set<number> {
+  return new Set(all<{ id: number }>(
+    `SELECT DISTINCT i.opportunity_id id
+       FROM opportunity_items i LEFT JOIN products p ON p.id = i.product_id
+      WHERE COALESCE(p.product_group_id, i.product_group_id) = ?`,
+    [groupId],
+  ).map((r) => Number(r.id)));
 }
 
 /** Apply the common list filters to an in-memory row set. */
 function filterRows(rows: Record<string, unknown>[], req: Request): Record<string, unknown>[] {
   const p = listParams(req);
+  const inGroup = p.group != null ? opportunityIdsWithGroup(p.group) : null;
   return rows.filter((r) => {
+    if (inGroup && !inGroup.has(Number(r.id))) return false;
     if (p.workOrdersOnly && Number(r.is_work_order) !== 1) return false;
     if (p.state !== null && Number(r.state) !== p.state) return false;
     if (p.status !== null && Number(r.status) !== p.status) return false;
@@ -102,6 +117,23 @@ function filterRows(rows: Record<string, unknown>[], req: Request): Record<strin
 
 function pageOf(rows: Record<string, unknown>[], req: Request) {
   const p = listParams(req);
+  if (p.sort === "upcoming") {
+    // ISO UTC strings compare correctly as text; jobs without a date go last.
+    const now = new Date().toISOString();
+    const key = (r: Record<string, unknown>) => (r.starts_at == null ? null : String(r.starts_at));
+    const sorted = [...rows].sort((a, b) => {
+      const av = key(a), bv = key(b);
+      if (av == null || bv == null) return av == null ? (bv == null ? 0 : 1) : -1;
+      const af = av >= now, bf = bv >= now;
+      if (af !== bf) return af ? -1 : 1;
+      return af ? (av < bv ? -1 : av > bv ? 1 : 0) : (av > bv ? -1 : av < bv ? 1 : 0);
+    });
+    const start = (p.page - 1) * p.pageSize;
+    return {
+      items: sorted.slice(start, start + p.pageSize),
+      pagination: { page: p.page, pageSize: p.pageSize, total: sorted.length, pages: Math.ceil(sorted.length / p.pageSize) },
+    };
+  }
   const sorted = [...rows].sort((a, b) => {
     const av = a[p.sort] as string | number | null | undefined;
     const bv = b[p.sort] as string | number | null | undefined;
@@ -143,32 +175,71 @@ const OPP_COLS = `o.id, o.number, o.subject, o.description, o.state, o.state_nam
 const OPP_FROM = `FROM opportunities o LEFT JOIN members vm ON vm.id = o.venue_id`;
 const OPP_QUERY = `SELECT ${OPP_COLS} ${OPP_FROM}`;
 
-function allOpportunities(req?: Request): Record<string, unknown>[] {
-  const rows = all<Record<string, unknown>>(OPP_QUERY);
-  const scoped = req ? scopeRows(rows, req.user) : rows;
-  if (!req) return scoped;
-  const groups = allowedProductGroups(req.user);
-  if (groups === null) return scoped;
-  if (groups.length === 0) return [];
-  const allowedIds = new Set<number>();
-  for (const i of all<{ opportunity_id: number }>(
-    `SELECT DISTINCT i.opportunity_id AS opportunity_id
-       FROM opportunity_items i
-       JOIN products p ON p.id = i.product_id
-      WHERE i.item_type = 'Product'
-        AND (p.product_group_id IS NULL OR p.product_group_id IN (${groups.map(() => "?").join(",")}))`,
-    groups,
-  )) {
-    if (i.opportunity_id != null) allowedIds.add(Number(i.opportunity_id));
-  }
-  if (allowedIds.size === 0) return [];
-  const hasAny = new Set<number>();
-  for (const i of all<{ opportunity_id: number }>(
-    `SELECT DISTINCT opportunity_id AS opportunity_id FROM opportunity_items WHERE item_type = 'Product'`,
-  )) {
-    if (i.opportunity_id != null) hasAny.add(Number(i.opportunity_id));
-  }
-  return scoped.filter((r) => !hasAny.has(Number(r.id)) || allowedIds.has(Number(r.id)));
+/** Visibility is computed once per request and reused by every helper. */
+function vis(req: Request): Visibility {
+  const cached = (req as Request & { _vis?: Visibility })._vis;
+  if (cached) return cached;
+  const v = visibilityFor(req.user);
+  (req as Request & { _vis?: Visibility })._vis = v;
+  return v;
+}
+
+// Loading every opportunity takes ~0.6 s and the data only changes during a
+// sync, so the rows are cached. Every sync write is logged in `sync_runs`
+// (page by page), which makes it a 2 ms change signal; the TTL is a safety net.
+const OPP_CACHE_TTL_MS = 5 * 60_000;
+// While a long sync is writing page after page, rebuilding on every page made
+// each request take ~1 s. During a sync rows are refreshed at most this often;
+// the moment the sync ends the key changes and they are rebuilt immediately.
+const OPP_CACHE_MIN_AGE_DURING_SYNC_MS = 30_000;
+let oppCache: { key: string; at: number; rows: readonly Readonly<Record<string, unknown>>[] } | null = null;
+function cachedOpportunityRows(): readonly Readonly<Record<string, unknown>>[] {
+  // Only entities that change these rows: the jobs, their venues (country /
+  // currency) and line items (items_fetched).
+  const s = get<{ n: number; id: number | null; p: number | null; u: number | null; running: number }>(
+    `SELECT COUNT(*) n, MAX(id) id, SUM(pages_fetched) p, SUM(records_upserted) u,
+            SUM(status = 'running') running
+       FROM sync_runs WHERE entity IN ('opportunities', 'members', 'opportunity_items')`,
+  );
+  const key = `${s?.n}|${s?.id}|${s?.p}|${s?.u}|${s?.running}`;
+  const age = oppCache ? Date.now() - oppCache.at : Infinity;
+  if (oppCache && oppCache.key === key && age < OPP_CACHE_TTL_MS) return oppCache.rows;
+  if (oppCache && isSyncRunning() && (s?.running ?? 0) > 0 && age < OPP_CACHE_MIN_AGE_DURING_SYNC_MS) return oppCache.rows;
+  // Frozen: callers share these objects, so they must copy rather than mutate.
+  const rows = all<Record<string, unknown>>(OPP_QUERY).map((r) => Object.freeze(r));
+  oppCache = { key, at: Date.now(), rows };
+  return rows;
+}
+
+/** All opportunities the requesting user may see (state + department scope). */
+function allOpportunities(req: Request): Record<string, unknown>[] {
+  const v = vis(req);
+  const rows = cachedOpportunityRows() as Record<string, unknown>[];
+  return v.unrestricted ? [...rows] : rows.filter((r) => v.canSee(r));
+}
+
+/** Ids of every opportunity the user may see. */
+function visibleIdSet(req: Request): Set<number> {
+  const v = vis(req);
+  const rows = all<{ id: number; state: number }>("SELECT id, state FROM opportunities");
+  return new Set(rows.filter((r) => v.canSee(r)).map((r) => Number(r.id)));
+}
+
+/** Line items of one opportunity, with department isolation applied. */
+function visibleItems(req: Request, opportunityId: number): Record<string, unknown>[] {
+  const v = vis(req);
+  return all<Record<string, unknown>>(
+    // No `i.raw`: it is the item's full payload as a string and would leak prices.
+    `SELECT i.id, i.opportunity_id, i.item_id, i.item_type, i.name, i.transaction_type,
+            i.quantity, i.price, i.charge_total, i.starts_at, i.ends_at, i.chargeable_days,
+            i.description, i.path, i.is_group, i.is_subtotal, i.is_accessory, i.has_shortage,
+            i.product_id, i.product_group_id, i.synced_at,
+            p.name product_name, p.product_group_name,
+            COALESCE(p.product_group_id, i.product_group_id) effective_group_id
+       FROM opportunity_items i LEFT JOIN products p ON p.id = i.product_id
+      WHERE i.opportunity_id = ? ORDER BY i.path, i.id`,
+    [opportunityId],
+  ).filter((it) => v.itemVisible(it, it.effective_group_id));
 }
 
 function notFound(res: Response, what = "Resource"): Response {
@@ -188,6 +259,108 @@ function asyncRoute(fn: (req: Request, res: Response) => Promise<unknown> | unkn
   };
 }
 
+/** Narrow an evaluation result to the opportunities this user may see. */
+function scopeResult<T extends { matchedIds: number[]; newIds: number[]; droppedIds: number[] }>(req: Request, r: T): T {
+  if (vis(req).unrestricted) return r;
+  const ids = visibleIdSet(req);
+  const keep = (list: number[]) => list.filter((id) => ids.has(Number(id)));
+  return { ...r, matchedIds: keep(r.matchedIds), newIds: keep(r.newIds), droppedIds: keep(r.droppedIds) };
+}
+
+interface NotificationRow {
+  id: number; rule_id: number | null; opportunity_id: number | null; opportunity_ids: string | null;
+  type: string; title: string; body: string | null; read: number; created_at: string;
+}
+
+function opportunityLabel(id: number): string {
+  const row = get<{ number: string | null; subject: string | null }>(
+    "SELECT number, subject FROM opportunities WHERE id = ?", [id],
+  );
+  const number = row?.number ? String(row.number) : `#${id}`;
+  return row?.subject ? `${number} — ${row.subject}` : number;
+}
+
+/**
+ * Notifications are written once for everyone, from full data. For a scoped
+ * user, rule notifications are reduced to the opportunities they may see and
+ * their text is rebuilt; anything that cannot be checked is withheld.
+ */
+function scopeNotifications(req: Request, rows: NotificationRow[]): Array<Omit<NotificationRow, "opportunity_ids">> {
+  const strip = ({ opportunity_ids: _ids, ...rest }: NotificationRow) => rest;
+  if (vis(req).unrestricted) return rows.map(strip);
+  return scopedNotificationsWithIds(req, rows).map(({ ids: _ids, ...rest }) => rest);
+}
+
+/** Up to `limit` jobs (number, subject, start) for a notification's clickable list. */
+function notificationJobs(ids: number[], limit = 25): Array<{ id: number; number: string | null; subject: string | null; starts_at: string | null }> {
+  const take = ids.slice(0, limit);
+  if (!take.length) return [];
+  const rows = all<{ id: number; number: string | null; subject: string | null; starts_at: string | null }>(
+    `SELECT id, number, subject, starts_at FROM opportunities WHERE id IN (${take.map(() => "?").join(",")})`,
+    take,
+  );
+  const byId = new Map(rows.map((r) => [Number(r.id), r]));
+  return take.map((id) => byId.get(Number(id))).filter((r): r is NonNullable<typeof r> => r != null);
+}
+
+/** Opportunity ids for the "Q012345 — …" / "#123 — …" lines of an old notification body. */
+function idsFromNumbers(body: string): number[] {
+  const numbers: string[] = [], rawIds: number[] = [];
+  for (const line of body.split(/\r?\n/)) {
+    const m = /^\s*(#?)([A-Za-z]*\d+)\s+—/.exec(line);
+    if (!m) continue;
+    if (m[1] === "#") rawIds.push(Number(m[2])); else numbers.push(m[2]);
+  }
+  if (!numbers.length) return rawIds;
+  const found = all<{ id: number; number: string }>(
+    `SELECT id, number FROM opportunities WHERE number IN (${numbers.map(() => "?").join(",")})`, numbers);
+  const byNumber = new Map(found.map((r) => [String(r.number), Number(r.id)]));
+  return [...numbers.map((n) => byNumber.get(n)).filter((x): x is number => x != null), ...rawIds];
+}
+
+/** Scoped notifications plus the opportunity ids each one may show to this user. */
+function scopedNotificationsWithIds(req: Request, rows: NotificationRow[]): Array<Omit<NotificationRow, "opportunity_ids"> & { ids: number[] }> {
+  const parse = (n: NotificationRow): number[] | null => {
+    try { return n.opportunity_ids ? (JSON.parse(n.opportunity_ids) as number[]).map(Number) : null; } catch { return null; }
+  };
+  if (vis(req).unrestricted) {
+    return rows.map((n) => {
+      const { opportunity_ids: _ids, ...rest } = n;
+      const ids = parse(n) ?? (n.opportunity_id != null ? [Number(n.opportunity_id)] : []);
+      return { ...rest, ids };
+    });
+  }
+  return scopeRestricted(req, rows);
+}
+
+function scopeRestricted(req: Request, rows: NotificationRow[]): Array<Omit<NotificationRow, "opportunity_ids"> & { ids: number[] }> {
+  const strip = ({ opportunity_ids: _ids, ...rest }: NotificationRow) => rest;
+  const visible = visibleIdSet(req);
+  const out: Array<Omit<NotificationRow, "opportunity_ids"> & { ids: number[] }> = [];
+  for (const n of rows) {
+    if (n.rule_id == null) { out.push({ ...strip(n), ids: [] }); continue; }
+    let ids: number[] | null = null;
+    try { ids = n.opportunity_ids ? (JSON.parse(n.opportunity_ids) as number[]) : null; } catch { ids = null; }
+    if (!ids) continue; // older notification with no id list: cannot be checked
+    const seen = ids.filter((id) => visible.has(Number(id))).map(Number);
+    if (!seen.length) continue;
+    if (seen.length === ids.length) { out.push({ ...strip(n), ids: seen }); continue; }
+    const ruleName = get<{ name: string }>("SELECT name FROM monitoring_rules WHERE id = ?", [n.rule_id])?.name ?? "Rule";
+    const k = seen.length;
+    const title = n.type === "rule_no_longer_matching"
+      ? `${ruleName}: ${k} no longer match${k === 1 ? "es" : ""}`
+      : `${ruleName}: ${k} new match${k === 1 ? "" : "es"}`;
+    out.push({
+      ...strip(n),
+      opportunity_id: k === 1 ? seen[0] : null,
+      title,
+      body: seen.slice(0, 20).map(opportunityLabel).join("\n"),
+      ids: seen,
+    });
+  }
+  return out;
+}
+
 export function createApiRouter(): Router {
   const api = Router();
 
@@ -204,8 +377,14 @@ export function createApiRouter(): Router {
       lookbackMonths: config.sync.lookbackMonths,
       historyMonths: config.sync.historyMonths,
       historyBackfilledAt: getSetting("history_backfilled_at"),
+      // Line items arrive gradually (newest jobs first); product figures are partial until complete.
+      itemsCoverage: (() => {
+        // From the cached rows: a table scan here cost ~200 ms per call.
+        const rows = cachedOpportunityRows();
+        return { fetched: rows.filter((r) => Number(r.items_fetched) === 1).length, total: rows.length };
+      })(),
       counts: {
-        opportunities: get<{ n: number }>("SELECT COUNT(*) n FROM opportunities")?.n ?? 0,
+        opportunities: cachedOpportunityRows().length,
         products: get<{ n: number }>("SELECT COUNT(*) n FROM products")?.n ?? 0,
         productGroups: get<{ n: number }>("SELECT COUNT(*) n FROM product_groups")?.n ?? 0,
         rules: get<{ n: number }>("SELECT COUNT(*) n FROM monitoring_rules")?.n ?? 0,
@@ -226,39 +405,33 @@ export function createApiRouter(): Router {
     }),
   );
 
-  api.put("/settings", (req, res) => {
-    const body = req.body as Record<string, unknown>;
-    for (const key of ["syncIntervalMinutes", "timeZone"] as const) {
-      if (body[key] !== undefined) setSetting(key, String(body[key]));
-    }
-    res.json({ ok: true });
-  });
+  // Sync interval and timezone come from .env; there is deliberately no
+  // endpoint to change them at runtime.
 
   // Shared option lists for the user-defined filters on the list pages.
   api.get("/filters", (req, res) => {
-    const allowedStatesList = allowedStates(req.user);
-    const groups = allowedProductGroups(req.user);
-    const allowedGroupSet = groups === null ? null : new Set(groups);
-    const statePlaceholders = allowedStatesList.length ? allowedStatesList.map(() => "?").join(",") : "NULL";
-    const groupPlaceholders = groups === null || groups.length === 0 ? null : groups.map(() => "?").join(",");
-    const groupInList = groups && groups.length > 0
-      ? ` AND o.id IN (SELECT DISTINCT i.opportunity_id FROM opportunity_items i JOIN products p ON p.id = i.product_id WHERE i.item_type = 'Product' AND (p.product_group_id IS NULL OR p.product_group_id IN (${groups.map(() => "?").join(",")})))`
-      : "";
-    const countries = all<{ code: string | null; name: string | null; n: number }>(
-      `SELECT json_extract(m.primary_address, '$.country.code') code,
-              json_extract(m.primary_address, '$.country_name') name,
-              COUNT(*) n
-         FROM opportunities o JOIN members m ON m.id = o.venue_id
-        WHERE o.venue_id IS NOT NULL
-          AND o.state IN (${statePlaceholders})
-          ${groupInList}
-        GROUP BY code, name ORDER BY n DESC`,
-      groupPlaceholders ? [...allowedStatesList, ...groups!] : allowedStatesList,
-    );
-    const owners = all<{ id: number; name: string | null; n: number }>(
-      `SELECT owned_by id, owner_name name, COUNT(*) n FROM opportunities
-        WHERE owned_by IS NOT NULL GROUP BY owned_by, owner_name ORDER BY owner_name COLLATE NOCASE`,
-    );
+    // Built from the rows this user can see, so options never reveal
+    // countries or owners that exist only in hidden opportunities.
+    const visible = allOpportunities(req);
+    const countryCounts = new Map<string, { code: string | null; name: string | null; n: number }>();
+    const ownerCounts = new Map<number, { id: number; name: string | null; n: number }>();
+    for (const r of visible) {
+      if (r.venue_id != null) {
+        const code = r.country_code == null ? null : String(r.country_code);
+        const name = r.delivery_country == null ? null : String(r.delivery_country);
+        const key = `${code}|${name}`;
+        const c = countryCounts.get(key);
+        if (c) c.n++; else countryCounts.set(key, { code, name, n: 1 });
+      }
+      if (r.owned_by != null) {
+        const id = Number(r.owned_by);
+        const o = ownerCounts.get(id);
+        if (o) o.n++; else ownerCounts.set(id, { id, name: r.owner_name == null ? null : String(r.owner_name), n: 1 });
+      }
+    }
+    const countries = Array.from(countryCounts.values()).sort((a, b) => b.n - a.n);
+    const owners = Array.from(ownerCounts.values())
+      .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? ""), undefined, { sensitivity: "base" }));
     const countryMap = new Map<string, { code: string | null; name: string | null; count: number }>();
     for (const c of countries.filter((x) => x.name)) {
       const key = c.code ?? (c.name as string);
@@ -270,12 +443,6 @@ export function createApiRouter(): Router {
       states: [
         { value: 2, label: "Quotation" }, { value: 3, label: "Order / Work Order" },
       ],
-      statuses: [
-        { value: 0, label: "Open" }, { value: 1, label: "Provisional" },
-        { value: 5, label: "Reserved" }, { value: 20, label: "Active" },
-        { value: 40, label: "Completed" }, { value: 50, label: "Cancelled" },
-        { value: 60, label: "Lost" }, { value: 70, label: "Dead" }, { value: 80, label: "Postponed" },
-      ],
       countries: Array.from(countryMap.values()).sort((a, b) =>
         String(a.name).localeCompare(String(b.name ?? "")),
       ),
@@ -286,7 +453,10 @@ export function createApiRouter(): Router {
   // -------------------------------------------------------------------------
   // Synchronisation (local pull from Current RMS)
   // -------------------------------------------------------------------------
-  api.post("/sync", requireManager, asyncRoute(async (req, res) => {
+  // Both sync endpoints start the run in the background and answer 202 at
+  // once; the UI follows progress through GET /sync/status. Holding the HTTP
+  // request open for a run that can take minutes or hours caused proxy timeouts.
+  api.post("/sync", requireManager, (req, res) => {
     if (isSyncRunning()) {
       res.status(409).json({ error: "A synchronisation is already running." });
       return;
@@ -299,18 +469,20 @@ export function createApiRouter(): Router {
     const entities = typeof req.query.entities === "string"
       ? req.query.entities.split(",").filter((e) => ["product_groups", "members", "products", "projects", "opportunities", "opportunity_items", "activities"].includes(e)) as SyncEntity[]
       : undefined;
-    const result = await runSync({ maxPages, ...(entities ? { entities } : {}) });
-    res.json(result);
-  }));
-
-  api.post("/sync/backfill", requireManager, asyncRoute(async (_req, res) => {
-    if (isSyncRunning()) {
+    if (!startSync({ maxPages, ...(entities ? { entities } : {}) })) {
       res.status(409).json({ error: "A synchronisation is already running." });
       return;
     }
-    const result = await runSync({ mode: "backfill", maxPages: config.sync.maxPages });
-    res.json(result);
-  }));
+    res.status(202).json({ started: true, mode: "recent" });
+  });
+
+  api.post("/sync/backfill", requireManager, (_req, res) => {
+    if (!startSync({ mode: "backfill" })) {
+      res.status(409).json({ error: "A synchronisation is already running." });
+      return;
+    }
+    res.status(202).json({ started: true, mode: "backfill" });
+  });
 
   api.get("/sync/status", (_req, res) => {
     const rows = all<Record<string, unknown>>(
@@ -370,9 +542,27 @@ export function createApiRouter(): Router {
     }
     let rows = allOpportunities(req);
     rows = rows.filter((r) => inDayRange(r.starts_at, from, to, tz()));
+    // Status (Open/Provisional/...) is not maintained reliably in Current RMS, so
+    // nothing here depends on it: jobs are split by state only (Order vs Quotation).
     const workOrders = rows.filter((r) => Number(r.is_work_order) === 1);
-    const active = rows.filter((r) => ![40, 50, 60, 70].includes(Number(r.status)));
-    const totalValue = active.reduce((s, r) => s + (Number(r.charge_total) || 0), 0);
+    const quotations = rows.filter((r) => Number(r.state) === 2);
+    // Jobs are priced in their country's currency (AED, SAR, QAR, ...), so
+    // values are only ever added up within one currency.
+    const sumByCurrency = (list: Record<string, unknown>[]) => {
+      const totals = new Map<string, number>();
+      for (const r of list) {
+        const amount = Number(r.charge_total) || 0;
+        if (!amount) continue;
+        const cur = r.currency ? String(r.currency) : "Unknown";
+        totals.set(cur, (totals.get(cur) ?? 0) + amount);
+      }
+      return Array.from(totals.entries())
+        .map(([currency, total]) => ({ currency, total: Math.round(total * 100) / 100 }))
+        .sort((a, b) => b.total - a.total);
+    };
+    // Line items are fetched gradually (newest first), so product-based figures
+    // are partial until every job has its items. The UI shows this coverage.
+    const itemsFetched = rows.filter((r) => Number(r.items_fetched) === 1).length;
 
     const byState: Record<string, number> = {};
     const byCountry: Record<string, number> = {};
@@ -394,21 +584,15 @@ export function createApiRouter(): Router {
       return d != null && d.getTime() >= Date.now();
     });
 
-    const durationKnown = rows.filter((r) => r.duration_minutes != null);
-    const avgDuration = durationKnown.length
-      ? durationKnown.reduce((s, r) => s + Number(r.duration_minutes), 0) / durationKnown.length
-      : null;
-
     res.json({
       range: { scope, from, to },
       kpis: {
         totalOpportunities: rows.length,
-        activeOpportunities: active.length,
         workOrders: workOrders.length,
+        quotations: quotations.length,
         upcomingCount: upcoming.length,
-        totalActiveValue: Math.round(totalValue * 100) / 100,
-        averageDurationMinutes: avgDuration == null ? null : Math.round(avgDuration * 100) / 100,
-        durationUnavailable: rows.length - durationKnown.length,
+        valueByCurrency: { orders: sumByCurrency(workOrders), quotations: sumByCurrency(quotations) },
+        itemsCoverage: { fetched: itemsFetched, total: rows.length },
         lastSuccessfulSync: getLastSuccessfulSync(),
       },
       charts: {
@@ -427,20 +611,16 @@ export function createApiRouter(): Router {
 
   api.get("/opportunities/:id", (req, res) => {
     const id = Number(req.params.id);
-    const opp = get<Record<string, unknown>>(`SELECT * FROM opportunities WHERE id = ?`, [id]);
-    if (!opp || !allowedStates(req.user).includes(Number(opp.state))) return notFound(res, "Opportunity");
-    const items = all<Record<string, unknown>>(
-      `SELECT i.*, p.name product_name, p.product_group_name
-         FROM opportunity_items i LEFT JOIN products p ON p.id = i.product_id
-        WHERE i.opportunity_id = ? ORDER BY i.path, i.id`,
+    // Explicit columns only: `raw` is the full Current RMS payload as a JSON
+    // *string*, which price hiding cannot see inside (it would leak charges).
+    const opp = get<Record<string, unknown>>(
+      `SELECT ${OPP_COLS}, o.show_starts_at, o.takedown_starts_at, o.deliver_starts_at,
+              o.collect_starts_at, o.quote_invalid_at
+         ${OPP_FROM} WHERE o.id = ?`,
       [id],
-    ).filter((it) => {
-      const groups = allowedProductGroups(req.user);
-      if (groups === null) return true;
-      if (it.item_type !== "Product" || it.product_id == null) return true;
-      const allowedSet = new Set(groups);
-      return allowedSet.has(Number(it.product_group_id ?? -1)) || Number(it.product_group_id ?? -1) < 0;
-    });
+    );
+    if (!opp || !vis(req).canSee(opp)) return notFound(res, "Opportunity");
+    const items = visibleItems(req, id);
     res.json({
       opportunity: opp,
       items,
@@ -464,7 +644,8 @@ export function createApiRouter(): Router {
     );
     const includeQuotations = req.query.includeQuotations === "true";
     let rows = allOpportunities(req).filter((r) =>
-      (includeQuotations ? [2, 3] : [3]).includes(Number(r.state)) && ![50, 60].includes(Number(r.status)),
+      // State only: status is not reliable enough to exclude jobs on.
+      (includeQuotations ? [2, 3] : [3]).includes(Number(r.state)),
     );
     const from = range.from;
     const to = range.to;
@@ -486,9 +667,7 @@ export function createApiRouter(): Router {
     const customField = typeof req.query.field === "string" ? req.query.field : "";
     const customValue = String(req.query.value ?? "").toLowerCase();
     const allowedFields = ["name", "barcode", "description", "tag_list", "group_name"];
-    const allowedGroupSet = allowedProductGroups(req.user) === null
-      ? null
-      : new Set(allowedProductGroups(req.user) ?? []);
+    const allowedGroupSet = vis(req).groups;
 
     // Usage is pre-aggregated in product_usage at sync time. Selecting only
     // display columns (not the raw JSON payload) keeps this page fast.
@@ -507,7 +686,7 @@ export function createApiRouter(): Router {
     ).filter((r) => {
       if (!includeInactive && Number(r.active) !== 1) return false;
       if (groupId != null && Number(r.product_group_id) !== groupId) return false;
-      if (allowedGroupSet && allowedGroupSet.size > 0 && !allowedGroupSet.has(Number(r.product_group_id))) return false;
+      if (allowedGroupSet && !allowedGroupSet.has(Number(r.product_group_id))) return false;
       if (stockMethod && String(r.stock_method) !== stockMethod) return false;
       if (stockType && String(r.allowed_stock_type) !== stockType) return false;
       if (usage === "used" && Number(r.times_used) === 0) return false;
@@ -531,10 +710,12 @@ export function createApiRouter(): Router {
    */
   api.get("/products/:id/image", asyncRoute(async (req, res) => {
     const id = Number(req.params.id);
-    const product = get<{ icon_url: string | null; name: string | null }>(
-      "SELECT icon_url, name FROM products WHERE id = ?", [id],
+    const product = get<{ icon_url: string | null; name: string | null; product_group_id: number | null }>(
+      "SELECT icon_url, name, product_group_id FROM products WHERE id = ?", [id],
     );
     if (!product || !product.icon_url) { res.status(404).end(); return; }
+    const groups = vis(req).groups;
+    if (groups && !groups.has(Number(product.product_group_id))) { res.status(404).end(); return; }
     const dir = path.join(path.dirname(config.databasePath), "icons");
     fs.mkdirSync(dir, { recursive: true });
     const ext = path.extname(new URL(product.icon_url).pathname).toLowerCase();
@@ -560,45 +741,41 @@ export function createApiRouter(): Router {
 
   /** Which jobs actually use a product — the reason product monitoring exists. */
   api.get("/products/:id/jobs", (req, res) => {
-    const allowed = new Set(allowedStates(req.user));
+    const v = vis(req);
+    const productId = Number(req.params.id);
+    const product = get<{ product_group_id: number | null }>("SELECT product_group_id FROM products WHERE id = ?", [productId]);
+    if (!product || (v.groups && !v.groups.has(Number(product.product_group_id)))) return notFound(res, "Product");
     const from = typeof req.query.from === "string" ? req.query.from : null;
     const to = typeof req.query.to === "string" ? req.query.to : null;
     const countries = typeof req.query.country === "string" ? [req.query.country]
       : Array.isArray(req.query.country) ? req.query.country.map(String) : [];
-    const groups = allowedProductGroups(req.user);
-    const groupPlaceholders = groups && groups.length > 0
-      ? ` AND (COALESCE(i.product_group_id, pp.product_group_id) IS NULL OR COALESCE(i.product_group_id, pp.product_group_id) IN (${groups.map(() => "?").join(",")}))`
-      : "";
     let rows = all<Record<string, unknown>>(
-      `SELECT o.id, o.number, o.subject, o.starts_at, o.ends_at,
+      `SELECT o.id, o.state, o.number, o.subject, o.starts_at, o.ends_at,
               o.state_name, o.status_name, o.owner_name, o.project_name, o.member_name,
               json_extract(vm.primary_address, '$.country_name') delivery_country,
               SUM(i.quantity) quantity
          FROM opportunity_items i
          JOIN opportunities o ON o.id = i.opportunity_id
          LEFT JOIN members vm ON vm.id = o.venue_id
-         LEFT JOIN products pp ON pp.id = i.product_id
-        WHERE i.product_id = ?${groupPlaceholders}
-        GROUP BY o.id ORDER BY o.starts_at DESC LIMIT 500`,
-      groups && groups.length > 0 ? [Number(req.params.id), ...groups] : [Number(req.params.id)],
+        WHERE i.product_id = ?
+        GROUP BY o.id ORDER BY o.starts_at DESC`,
+      [productId],
     );
-    rows = rows.filter((r) => inDayRange(r.starts_at, from, to, tz()));
+    // Scope and filter first, then cap — capping first silently dropped
+    // matching jobs whenever a date or country filter was applied.
+    rows = rows.filter((r) => v.canSee(r) && inDayRange(r.starts_at, from, to, tz()));
     if (countries.length) rows = rows.filter((r) => countries.includes(String(r.delivery_country ?? "")));
-    const scoped = !isSuperAdmin(req.user)
-      ? rows.filter((j) => allowed.has(Number(get<{ state: number }>("SELECT state FROM opportunities WHERE id = ?", [j.id])?.state)))
-      : rows;
-    res.json(scoped);
+    res.json(rows.slice(0, 500));
   });
 
   api.get("/product-groups", (req, res) => {
-    const groups = allowedProductGroups(req.user);
-    const allowedGroupSet = groups === null ? null : new Set(groups);
+    const allowedGroupSet = vis(req).groups;
     const rows = all<Record<string, unknown>>(
       `SELECT g.*,
               (SELECT COUNT(*) FROM products p WHERE p.product_group_id = g.id) product_count,
               (SELECT COUNT(*) FROM opportunity_items i WHERE i.product_group_id = g.id) item_count
          FROM product_groups g ORDER BY g.name COLLATE NOCASE`,
-    ).filter((r) => allowedGroupSet === null || allowedGroupSet.size === 0 || allowedGroupSet.has(Number(r.id)));
+    ).filter((r) => allowedGroupSet === null || allowedGroupSet.has(Number(r.id)));
     res.json(rows);
   });
 
@@ -626,24 +803,24 @@ export function createApiRouter(): Router {
     res.json({ deleted: deleteRule(Number(req.params.id)) });
   });
 
-  api.post("/rules/:id/evaluate", asyncRoute(async (req, res) => {
-    const result = evaluateRuleById(Number(req.params.id), {
-      timeZone: tz(), now: new Date(), allowedStates: allowedStates(req.user),
-      allowedProductGroups: allowedProductGroups(req.user),
-    });
+  // Rules are always evaluated against the FULL local dataset, so the stored
+  // match set and the notifications it raises never depend on who clicked.
+  // What a user gets back is then narrowed to what they may see.
+  api.post("/rules/:id/evaluate", requireManager, asyncRoute(async (req, res) => {
+    const result = evaluateRuleById(Number(req.params.id), { timeZone: tz(), now: new Date() });
     if (!result) return notFound(res, "Rule");
-    res.json(result);
+    res.json(scopeResult(req, result));
   }));
 
-  api.post("/rules/evaluate-all", asyncRoute(async (req, res) => {
-    res.json(evaluateAllRulesFresh({
-      timeZone: tz(), now: new Date(), allowedStates: allowedStates(req.user),
-      allowedProductGroups: allowedProductGroups(req.user),
-    }));
+  api.post("/rules/evaluate-all", requireManager, asyncRoute(async (req, res) => {
+    res.json(evaluateAllRulesFresh({ timeZone: tz(), now: new Date() }).map((r) => scopeResult(req, r)));
   }));
 
   api.get("/rules/:id/matches", (req, res) => {
-    res.json(listRuleMatches(Number(req.params.id)));
+    const matches = listRuleMatches(Number(req.params.id));
+    if (vis(req).unrestricted) { res.json(matches); return; }
+    const ids = visibleIdSet(req);
+    res.json(matches.filter((m) => ids.has(Number(m.opportunity_id))));
   });
 
   /**
@@ -669,24 +846,21 @@ export function createApiRouter(): Router {
       );
       from = range.from; to = range.to;
     }
-    const allowed = new Set(allowedStates(req.user));
+    const v = vis(req);
+    const oppRows = new Map(
+      all<{ id: number; state: number | null; starts_at: string | null }>("SELECT id, state, starts_at FROM opportunities")
+        .map((r) => [Number(r.id), r] as const),
+    );
     const matches = listRuleMatches(ruleId).filter((m) => {
-      const row = get<{ state: number | null; starts_at: string | null }>(
-        "SELECT state, starts_at FROM opportunities WHERE id = ?", [m.opportunity_id],
-      );
-      if (!row || !allowed.has(Number(row.state))) return false;
+      const row = oppRows.get(Number(m.opportunity_id));
+      if (!row || !v.canSee(row)) return false;
       return inDayRange(row.starts_at, from, to, tz());
     });
     const slice = matches.slice((page - 1) * pageSize, page * pageSize);
     const results = slice.map((m) => {
       const opp = get<Record<string, unknown>>(`${OPP_QUERY} WHERE o.id = ?`, [m.opportunity_id]);
       if (!opp) return null;
-      const items = all<Record<string, unknown>>(
-        `SELECT i.*, p.name product_name, p.product_group_name
-           FROM opportunity_items i LEFT JOIN products p ON p.id = i.product_id
-          WHERE i.opportunity_id = ? ORDER BY i.path, i.id`,
-        [m.opportunity_id],
-      );
+      const items = visibleItems(req, Number(m.opportunity_id));
       return {
         opportunity: opp,
         firstSeenAt: m.first_seen_at,
@@ -700,32 +874,65 @@ export function createApiRouter(): Router {
     });
   });
 
-  api.get("/rules/:id/preview", asyncRoute(async (req, res) => {
+  api.get("/rules/:id/preview", requireManager, asyncRoute(async (req, res) => {
     const rule = getRule(Number(req.params.id));
     if (!rule) return notFound(res, "Rule");
     const dataset = loadDataset({ timeZone: tz(), now: new Date() });
-    res.json(evaluateRule(rule, dataset, { persist: false }));
+    res.json(scopeResult(req, evaluateRule(rule, dataset, { persist: false })));
   }));
 
   // -------------------------------------------------------------------------
   // Notifications
   // -------------------------------------------------------------------------
   api.get("/notifications", (req, res) => {
-    const limit = intParam(req.query.limit, 100, 1, 100_000);
-    res.json(all(`SELECT * FROM notifications ORDER BY created_at DESC LIMIT ${limit}`));
+    const limit = intParam(req.query.limit, 100, 1, 10_000);
+    const v = vis(req);
+    // Restricted users lose some rows to scoping, so read further back.
+    const fetch = v.unrestricted ? limit : Math.min(limit * 5, 50_000);
+    const rows = all<NotificationRow>(`SELECT * FROM notifications ORDER BY created_at DESC LIMIT ${fetch}`);
+    // Each notification carries its (scoped) jobs so the UI can link to them.
+    res.json(scopedNotificationsWithIds(req, rows).slice(0, limit).map(({ ids, ...n }) => {
+      // Notifications written before ids were stored only have "Q012345 — subject"
+      // lines; resolve those numbers so they are clickable too. (Restricted users
+      // never reach this: notices without ids are withheld from them.)
+      const resolved = ids.length || !n.body ? ids : idsFromNumbers(n.body);
+      return { ...n, jobCount: resolved.length, jobs: notificationJobs(resolved) };
+    }));
+  });
+
+  // Sidebar badge. "No longer matching" notices are informational and not counted.
+  api.get("/notifications/unread-count", (req, res) => {
+    if (vis(req).unrestricted) {
+      res.json({ unread: get<{ n: number }>(
+        "SELECT COUNT(*) n FROM notifications WHERE read = 0 AND type != 'rule_no_longer_matching'")?.n ?? 0 });
+      return;
+    }
+    const unread = scopeNotifications(req, all<NotificationRow>(
+      "SELECT * FROM notifications WHERE read = 0 AND type != 'rule_no_longer_matching'"));
+    res.json({ unread: unread.length });
   });
 
   api.post("/notifications/:id/read", (req, res) => {
-    const changes = run("UPDATE notifications SET read = 1 WHERE id = ?", [Number(req.params.id)]).changes;
+    const id = Number(req.params.id);
+    const row = get<NotificationRow>("SELECT * FROM notifications WHERE id = ?", [id]);
+    if (!row || scopeNotifications(req, [row]).length === 0) return notFound(res, "Notification");
+    const changes = run("UPDATE notifications SET read = 1 WHERE id = ?", [id]).changes;
     res.json({ updated: changes });
   });
 
-  api.post("/notifications/read-all", (_req, res) => {
-    const changes = run("UPDATE notifications SET read = 1 WHERE read = 0").changes;
-    res.json({ updated: changes });
+  api.post("/notifications/read-all", (req, res) => {
+    if (vis(req).unrestricted) {
+      res.json({ updated: run("UPDATE notifications SET read = 1 WHERE read = 0").changes });
+      return;
+    }
+    const unread = scopeNotifications(req, all<NotificationRow>("SELECT * FROM notifications WHERE read = 0"));
+    let updated = 0;
+    for (const n of unread) updated += run("UPDATE notifications SET read = 1 WHERE id = ?", [n.id]).changes;
+    res.json({ updated });
   });
 
-  api.delete("/notifications/:id", (req, res) => {
+  // Notifications are shared, so only managers may delete them for everyone.
+  api.delete("/notifications/:id", requireManager, (req, res) => {
     res.json({ deleted: run("DELETE FROM notifications WHERE id = ?", [Number(req.params.id)]).changes > 0 });
   });
 
