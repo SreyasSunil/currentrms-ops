@@ -24,6 +24,19 @@ export default defineConfig({
         target: "http://localhost:4000",
         changeOrigin: true,
         headers: https ? { "X-Forwarded-Proto": "https" } : {},
+        // When the API isn't running (stopped, or restarting after a code
+        // change) the proxy used to answer a bare "HTTP 500", which looked like
+        // a sign-in or certificate fault. Say what actually happened.
+        configure: (proxy) => {
+          proxy.on("error", (_err, _req, res) => {
+            const out = res as import("node:http").ServerResponse;
+            if (!out || typeof out.writeHead !== "function" || out.headersSent) return;
+            out.writeHead(503, { "Content-Type": "application/json" });
+            out.end(JSON.stringify({
+              error: "The app's server isn't running (or is restarting). Wait a few seconds and try again; if it persists, start it with npm start.",
+            }));
+          });
+        },
       },
     },
   },

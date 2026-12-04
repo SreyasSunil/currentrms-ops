@@ -22,3 +22,5 @@ p.json
 *.png
 !web/public/favicon.png
 *.tsbuildinfo
+logs/
+backups/

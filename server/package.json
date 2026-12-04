@@ -16,7 +16,8 @@
     "verify:transport": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/verify-transport.ts",
     "uitest": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/ui-test.ts",
     "admin:reset-password": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/reset-admin-password.ts",
-    "sync": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/sync-once.ts"
+    "sync": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/sync-once.ts",
+    "backup": "cross-env NODE_OPTIONS=--disable-warning=ExperimentalWarning tsx src/cli/backup.ts"
   },
   "dependencies": {
     "@clerk/backend": "^3.33.1",

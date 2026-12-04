@@ -16,12 +16,13 @@
     "test": "npm run test -w server",
     "db:migrate": "npm run db:migrate -w server",
     "cert:generate": "npm run cert:generate -w server",
-    "sync": "npm run sync -w server"
+    "sync": "npm run sync -w server",
+    "backup": "npm run backup -w server"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
   },
   "engines": {
-    "node": ">=20"
+    "node": ">=22.5"
   }
 }
