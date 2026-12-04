@@ -174,6 +174,13 @@ export class SyncBusyError extends Error {
  * upgrading from a build that only kept 12 months) triggers a new backfill.
  */
 function backfilledMonths(): number {
+  // A backfill completed by a build that only recorded the date (1 Dec 2026)
+  // left this unset, so every scheduled run became a full 10-year backfill that
+  // took over an hour and never finished before the next restart. A recorded
+  // completion date means the configured history was covered.
+  if (getSetting("history_backfilled_months") == null && getSetting("history_backfilled_at")) {
+    setSetting("history_backfilled_months", String(config.sync.historyMonths));
+  }
   const n = Number(getSetting("history_backfilled_months") ?? 0);
   return Number.isFinite(n) ? n : 0;
 }
@@ -277,10 +284,14 @@ async function runSyncLocked(options: SyncOptions): Promise<SyncResult> {
   for (const entity of ordered) {
     const runId = startSyncRun(entity);
     const t0 = Date.now();
+    const entityStartedAt = new Date(t0).toISOString();
+    // Backfill only widens the *jobs* window; members, products etc. aren't
+    // date-windowed, so they stay incremental instead of re-downloading everything.
+    const since = incrementalSince(entity, entity === "opportunities" ? mode : "recent");
     let records = 0;
     let pages = 0;
     try {
-      records = await syncEntity(client, entity, maxPages, windowMonths, (page, count, totalRows, perPage) => {
+      records = await syncEntity(client, entity, maxPages, windowMonths, since, (page, count, totalRows, perPage) => {
         pages = Math.max(pages, page);
         const totalPages = totalRows && perPage
           ? Math.ceil(totalRows / perPage)
@@ -292,6 +303,13 @@ async function runSyncLocked(options: SyncOptions): Promise<SyncResult> {
         );
         options.onProgress?.({ entity, page, records: count });
       });
+      // The next routine run asks only for records changed since this one
+      // started (anything changed during the run is caught by the overlap).
+      if (INCREMENTAL_ENTITIES.has(entity)) {
+        setSetting(`sync_cursor_${entity}`, entityStartedAt);
+        if (since == null) setSetting(`sync_full_${entity}`, entityStartedAt);
+      }
+      if (since != null) console.log(`[sync] ${entity}: ${records} changed since ${since}`);
       finishSyncRun(runId, {
         status: "success",
         pagesFetched: pages,
@@ -336,21 +354,51 @@ async function runSyncLocked(options: SyncOptions): Promise<SyncResult> {
     entities: results,
   };
 
-  if (status === "success") {
-    setLastSuccess(syncResult.finishedAt);
-    if (mode === "backfill") {
-      setSetting("history_backfilled_at", syncResult.finishedAt);
-      setSetting("history_backfilled_months", String(windowMonths));
-    }
+  if (status === "success") setLastSuccess(syncResult.finishedAt);
+  // The backfill is about jobs only: record it as soon as the jobs pass
+  // succeeded, even if an unrelated entity (e.g. activities) failed.
+  if (mode === "backfill" && results.some((r) => r.entity === "opportunities" && r.status === "success")) {
+    setSetting("history_backfilled_at", syncResult.finishedAt);
+    setSetting("history_backfilled_months", String(windowMonths));
   }
 
   // Monitoring only works if rules run on their own: re-evaluate whenever the
   // opportunity data or its line items were refreshed.
+  // Only when something actually changed: evaluation reads every line item
+  // (~3-4 s on the thread that serves pages), and with incremental syncs most
+  // runs change nothing, so re-evaluating could not change any result.
   const refreshed = results.some((r) =>
-    (r.entity === "opportunities" || r.entity === "opportunity_items") && r.status === "success");
+    (r.entity === "opportunities" || r.entity === "opportunity_items") && r.status === "success"
+    // For items, "pages" counts jobs processed: a job found to have no items
+    // still changes outcomes (unknown -> known empty).
+    && (r.records > 0 || r.pages > 0));
   if (refreshed) evaluateRulesAfterSync();
 
   return syncResult;
+}
+
+// ---------------------------------------------------------------------------
+// Incremental sync
+// ---------------------------------------------------------------------------
+// Every routine run used to re-download all members (~157 pages), products
+// (~88) and every job in the window — ~6-7 min at the API's 60 req/min, almost
+// all unchanged. Current RMS honours `updated_at_gteq` (verified: 15 622
+// members -> 13 changed in 3 days, 8 728 products -> 6, 4 225 jobs -> 162), so
+// routine runs fetch only what changed. Entities not listed (product groups:
+// one page; projects/activities: a few pages, filter unverified) stay full.
+const INCREMENTAL_ENTITIES: ReadonlySet<SyncEntity> = new Set(["members", "products", "opportunities"]);
+const CURSOR_OVERLAP_MS = 10 * 60_000;
+
+/** `updated_at_gteq` value for a routine run, or null for a full fetch. */
+export function incrementalSince(entity: SyncEntity, mode: "recent" | "backfill", now = Date.now()): string | null {
+  if (mode === "backfill" || !INCREMENTAL_ENTITIES.has(entity)) return null;
+  const cursor = getSetting(`sync_cursor_${entity}`);
+  const lastFull = getSetting(`sync_full_${entity}`);
+  if (!cursor || !lastFull) return null;
+  // A periodic full sweep catches deletions and anything a filter can miss.
+  if (now - Date.parse(lastFull) > config.sync.fullSweepHours * 3_600_000) return null;
+  const t = Date.parse(cursor);
+  return Number.isFinite(t) ? new Date(t - CURSOR_OVERLAP_MS).toISOString() : null;
 }
 
 /** Sync one entity, returning the number of records written. */
@@ -359,8 +407,10 @@ async function syncEntity(
   entity: SyncEntity,
   maxPages: number,
   windowMonths: number,
+  since: string | null,
   onpage: (page: number, records: number, totalRows?: number | null, perPage?: number) => void,
 ): Promise<number> {
+  const changed = since ? { updated_at_gteq: since } : {};
   const syncedAt = new Date().toISOString();
   let count = 0;
 
@@ -379,7 +429,7 @@ async function syncEntity(
 
     case "members": {
       for await (const { record, page, totalRows, perPage } of client.paginateMembers(
-        { filterMode: "all" },
+        { filterMode: "all", filters: changed },
         maxPages,
       )) {
         saveMember(record, syncedAt);
@@ -391,7 +441,7 @@ async function syncEntity(
 
     case "products": {
       for await (const { record, page, totalRows, perPage } of client.paginateProducts(
-        { filterMode: "all" },
+        { filterMode: "all", filters: changed },
         maxPages,
       )) {
         saveProduct(record, syncedAt);
@@ -418,9 +468,11 @@ async function syncEntity(
       // cancelled jobs, which monitoring still needs to see historically.
       // `starts_at_gteq` pushes the 2-month window into the API itself — the
       // filter is verified against the official Ransack predicate list.
-      const from = windowStart(windowMonths).toISOString();
+      // Incremental: any retained job (full history window) changed since the
+      // cursor, so edits to older jobs are picked up too.
+      const from = windowStart(since ? config.sync.historyMonths : windowMonths).toISOString();
       for await (const { record, page, totalRows, perPage } of client.paginateOpportunities(
-        { filterMode: "all", filters: { starts_at_gteq: from, state_in: [2, 3] }, include: ["member", "owner", "project"] },
+        { filterMode: "all", filters: { starts_at_gteq: from, state_in: [2, 3], ...changed }, include: ["member", "owner", "project"] },
         maxPages,
       )) {
         saveOpportunity(record, syncedAt);

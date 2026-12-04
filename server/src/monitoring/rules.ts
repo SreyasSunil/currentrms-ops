@@ -343,7 +343,10 @@ export function loadDataset(options: {
 
   // Department isolation: drop line items that belong to product groups the
   // caller is not allowed to see (text / ungrouped lines stay visible).
-  const allowedSet = options.allowedProductGroups === null
+  // null *or omitted* = every group. Treating omitted as an empty allow-list
+  // (the old `=== null` check) made the after-sync evaluation see zero jobs and
+  // wipe every rule's matches.
+  const allowedSet = options.allowedProductGroups == null
     ? null
     : new Set(options.allowedProductGroups);
   const visibleItem = (item: ItemRow): boolean => {
@@ -401,6 +404,12 @@ export interface EvaluationOptions {
    * the "preview" and tests use.
    */
   persist?: boolean;
+  /**
+   * Raise "new match" / "no longer matching" notifications (default true).
+   * false when rebuilding stored matches, e.g. after a data repair, so people
+   * aren't flooded with notices for matches that were never really new.
+   */
+  notify?: boolean;
 }
 
 function evaluateTree(
@@ -453,7 +462,7 @@ export function evaluateRule(
         "UPDATE monitoring_rules SET last_evaluated_at = ?, last_match_count = ? WHERE id = ?",
         [evaluatedAt, matchedIds.length, rule.id],
       );
-      raiseNotifications(rule, dataset, newIds, droppedIds);
+      if (options.notify !== false) raiseNotifications(rule, dataset, newIds, droppedIds);
     });
   }
 

@@ -527,3 +527,10 @@ tr.clickable:focus-visible { outline: 2px solid var(--blue); outline-offset: -2p
 [data-theme="dark"] .perm-chip.off { background: #1e293b; color: #94a3b8; }
 .sort-head.static { cursor: default; }
 .sort-head.static:hover { color: inherit; }
+
+/* Top bar stays in view while the page scrolls (sidebar is already sticky). */
+.topbar { position: sticky; top: 0; z-index: 20; box-shadow: 0 1px 0 var(--line); }
+@media (max-width: 900px) {
+  /* On phones the sidebar stacks above the page, so pinning the bar would cover too much. */
+  .topbar { position: static; }
+}

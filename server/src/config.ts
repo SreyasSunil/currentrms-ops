@@ -47,6 +47,12 @@ export interface Config {
     historyMonths: number;
     /** Max opportunities whose line items are fetched per sync run. */
     itemsPerRun: number;
+    /**
+     * Routine syncs fetch only records changed since the last run; every this
+     * many hours an entity gets a full sweep instead (catches deletions and
+     * anything a change filter can miss).
+     */
+    fullSweepHours: number;
   };
   auth: {
     superAdminEmail: string;
@@ -84,6 +90,7 @@ export const config: Config = {
     lookbackMonths: Math.max(1, int("RECENT_LOOKBACK_MONTHS", int("LOOKBACK_MONTHS", 2))),
     historyMonths: Math.max(1, int("HISTORY_MONTHS", 120)),
     itemsPerRun: Math.max(1, int("SYNC_ITEMS_PER_RUN", 1500)),
+    fullSweepHours: Math.max(1, int("SYNC_FULL_SWEEP_HOURS", 24)),
   },
   auth: {
     superAdminEmail: str("SUPER_ADMIN_EMAIL"),

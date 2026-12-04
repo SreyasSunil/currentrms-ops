@@ -256,6 +256,14 @@ CREATE TABLE IF NOT EXISTS opportunity_items (
 CREATE INDEX IF NOT EXISTS idx_items_opportunity ON opportunity_items(opportunity_id);
 CREATE INDEX IF NOT EXISTS idx_items_product     ON opportunity_items(product_id);
 CREATE INDEX IF NOT EXISTS idx_items_group       ON opportunity_items(product_group_id);
+-- Covering indexes: rows carry the full raw payload (the table is ~2 GB), so
+-- these let the hot queries read the index alone instead of scanning rows.
+--   department filter (auth/scope.ts): 1.9 s -> ~60 ms
+--   product usage rebuild (sync/engine.ts): 2.6 s -> ~100 ms
+CREATE INDEX IF NOT EXISTS idx_items_type_cover   ON opportunity_items(item_type, product_id, product_group_id, opportunity_id);
+CREATE INDEX IF NOT EXISTS idx_items_product_cover ON opportunity_items(product_id, opportunity_id);
+--   rule evaluation (monitoring/rules.ts loadDataset): every column it reads
+CREATE INDEX IF NOT EXISTS idx_items_rules_cover  ON opportunity_items(opportunity_id, id, item_id, item_type, product_id, product_group_id, is_group, is_subtotal, name);
 
 -- ---------------------------------------------------------------------
 -- Activities (diary tasks — retained for scheduling context)

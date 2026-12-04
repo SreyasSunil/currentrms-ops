@@ -71,6 +71,25 @@
   are partial until this reaches 100%; the UI shows a coverage note (§4.6).
 - `sync_runs` tracks pages/records/totals/duration/error; `GET /api/sync/status`
   computes `percent`.
+- **Incremental sync (2026-12-04):** members, products and opportunities
+  fetch only records with `updated_at_gteq` the last run's start minus 10 min
+  (cursors `sync_cursor_<entity>` / `sync_full_<entity>` in `app_settings`);
+  a full sweep every `SYNC_FULL_SWEEP_HOURS` (24) catches deletions. Verified
+  Current RMS honours the filter. Routine run 444 s → 5.6 s. Product groups,
+  projects and activities stay full (small; filter unverified).
+- **Backfill fix:** `history_backfilled_months` was missing, so every
+  scheduled run was a full 10-year backfill (> 1 h, interrupted by every
+  restart, never completing). Now derived from `history_backfilled_at`, and
+  backfill mode widens only the jobs window.
+- **Rules after sync:** run only when jobs or items actually changed.
+  `loadDataset` treated an omitted `allowedProductGroups` as an empty
+  allow-list, so the after-sync evaluation wiped every rule's matches; fixed
+  (`== null`), regression test in `monitoring/dataset.test.ts`. Matches were
+  rebuilt with the new `notify: false` option (no notification flood).
+- Covering indexes on `opportunity_items` (`idx_items_type_cover`,
+  `idx_items_product_cover`, `idx_items_rules_cover`): department filter 1.9 s
+  → 60 ms, product usage 2.6 s → ~100 ms, rule data 3.7 s → 2.3 s, startup
+  cache warm-up 15 s → ~1 s. The DB file is ~2 GB, mostly `raw` payloads.
 
 ### 4.2 Data display / dates
 - Stored as raw UTC ISO strings; displayed as **DD/MM/YYYY HH:MM** in the
