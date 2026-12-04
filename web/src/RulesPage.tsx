@@ -6,6 +6,7 @@ import Drawer from "./Drawer";
 import DateRange from "./DateRange";
 import { DetailView, type OpportunityDetail } from "./OpportunityDetail";
 import { GlobalItemsCoverageNote } from "./CoverageNote";
+import { toast } from "./experience/Toast";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -272,8 +273,8 @@ function FriendlyBuilder({ groups, onCreated }: { groups: ProductGroup[]; onCrea
         dateScope: scope === "custom" ? "all" : scope,
         ...(scope === "custom" ? { dateFrom: from, dateTo: to } : {}),
       });
-      setName(""); setMessage("Rule created. Click Run to see its results."); onCreated();
-    } catch (e) { setMessage(`Could not create rule: ${e instanceof Error ? e.message : String(e)}`); }
+      setName(""); toast("Rule created", { detail: "Click Run to see its results." }); onCreated();
+    } catch (e) { toast("That didn't work", { tone: "error", detail: `Could not create rule: ${e instanceof Error ? e.message : String(e)}` }); }
     finally { setBusy(false); }
   }
 
@@ -363,15 +364,14 @@ export default function RulesPage({ user }: { user: AuthUser }) {
   const { data: groups } = useLoader(() => api<ProductGroup[]>("/product-groups"), []);
   const [showBuilder, setShowBuilder] = useState(false);
   const [activeRule, setActiveRule] = useState<Rule | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   async function addTemplate(t: (typeof TEMPLATES)[number]) {
     setBusy(true);
     try {
       await post("/rules", { name: t.name, description: t.desc, conditions: t.conditions, dateScope: t.dateScope });
-      setMessage(`Added "${t.name}".`); reload();
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+      toast(`Added "${t.name}".`); reload();
+    } catch (e) { toast("That didn't work", { tone: "error", detail: e instanceof Error ? e.message : String(e) }); }
     finally { setBusy(false); }
   }
 
@@ -381,10 +381,10 @@ export default function RulesPage({ user }: { user: AuthUser }) {
     setBusy(true); setRunningId(rule.id);
     try {
       const res = await post<{ matchedIds: number[]; newIds: number[]; unavailableCount: number }>(`/rules/${rule.id}/evaluate`);
-      setMessage(`${rule.name}: ${res.matchedIds.length} matches, ${res.newIds.length} new, ${res.unavailableCount} unavailable.`);
+      toast(`${rule.name}: ${res.matchedIds.length} matches, ${res.newIds.length} new, ${res.unavailableCount} unavailable.`);
       reload();
       setActiveRule(rule);
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { toast("That didn't work", { tone: "error", detail: e instanceof Error ? e.message : String(e) }); }
     finally { setBusy(false); setRunningId(null); }
   }
 
@@ -392,9 +392,12 @@ export default function RulesPage({ user }: { user: AuthUser }) {
     setBusy(true);
     try {
       const res = await post<Array<{ ruleName: string; matchedIds: number[]; newIds: number[]; unavailableCount: number }>>("/rules/evaluate-all");
-      setMessage(res.length ? res.map((r) => `${r.ruleName}: ${r.matchedIds.length} matches (${r.newIds.length} new, ${r.unavailableCount} unavailable)`).join(" · ") : "No active rules.");
+      toast(res.length ? `Ran ${res.length} rule${res.length === 1 ? "" : "s"}` : "No active rules", {
+        tone: res.length ? "success" : "info",
+        detail: res.slice(0, 4).map((r) => `${r.ruleName}: ${r.newIds.length} new`).join(" · ") + (res.length > 4 ? " …" : ""),
+      });
       reload();
-    } catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { toast("That didn't work", { tone: "error", detail: e instanceof Error ? e.message : String(e) }); }
     finally { setBusy(false); }
   }
 
@@ -428,7 +431,6 @@ export default function RulesPage({ user }: { user: AuthUser }) {
         </div>
       </div>}
 
-      {message && <p className="note">{message}</p>}
 
       <div className="card">
         <div className="card-head">
@@ -466,14 +468,14 @@ export default function RulesPage({ user }: { user: AuthUser }) {
                       {canManage(user) && <>
                         <button className="btn small" onClick={async () => {
                           try { await put(`/rules/${r.id}`, { ...r, active: !r.active }); reload(); }
-                          catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+                          catch (e) { toast("That didn't work", { tone: "error", detail: e instanceof Error ? e.message : String(e) }); }
                         }}>
                           {r.active ? "Disable" : "Enable"}
                         </button>
                         <button className="btn small danger" onClick={async () => {
                           if (!window.confirm(`Delete the rule “${r.name}”? This can't be undone.`)) return;
                           try { await del(`/rules/${r.id}`); if (activeRule?.id === r.id) setActiveRule(null); reload(); }
-                          catch (e) { setMessage(e instanceof Error ? e.message : String(e)); }
+                          catch (e) { toast("That didn't work", { tone: "error", detail: e instanceof Error ? e.message : String(e) }); }
                         }}>Delete</button>
                       </>}
                     </div>

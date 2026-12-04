@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, post, put, del, type AuthUser } from "./api";
 import { type CustomRole } from "./types";
 import { Busy, SkeletonList } from "./Skeleton";
+import { toast } from "./experience/Toast";
 /** Row shape of GET /product-groups (product_groups table). */
 interface GroupRow { id: number; name: string }
 
@@ -71,7 +72,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
     e.preventDefault(); setError(null); setMessage(null); setBusy(true);
     try {
       await post("/auth/admin/users", { email: newEmail, password: newPassword, name: newName, customRoleId: customIdOf(newRole) });
-      setMessage(`Account created for ${newEmail}. They can sign in with email and password on any device.`);
+      toast(`Account created for ${newEmail}. They can sign in with email and password on any device.`);
       setNewEmail(""); setNewName(""); setNewPassword(""); load();
     } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
     finally { setBusy(false); }
@@ -79,7 +80,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
 
   async function approve(id: number, value: string) {
     setError(null);
-    try { await post(`/auth/admin/users/${id}/approve`, { customRoleId: customIdOf(value) }); setMessage("User approved."); load(); }
+    try { await post(`/auth/admin/users/${id}/approve`, { customRoleId: customIdOf(value) }); toast("User approved"); load(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
   async function reject(id: number) {
@@ -90,7 +91,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
     setError(null);
     try {
       await post(`/auth/admin/users/${id}/role`, { customRoleId: customIdOf(value) });
-      setMessage("User role updated.");
+      toast("User role updated", { detail: "Applies on their next page load." });
       load();
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
@@ -110,7 +111,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
     try {
       if (editingRoleId == null) await post<CustomRole>("/auth/admin/roles", body);
       else await put(`/auth/admin/roles/${editingRoleId}`, body);
-      setMessage(editingRoleId == null ? "Role created." : "Role updated.");
+      toast(editingRoleId == null ? "Role created." : "Role updated.");
       setNewRoleName(""); setNewRoleDescription(""); setNewRolePerms(DEFAULT_ROLE_PERMS); setNewRoleGroups([]);
       setEditingRoleId(null);
       load();
@@ -119,7 +120,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
   }
 
   async function deleteRole(id: number) {
-    try { await del(`/auth/admin/roles/${id}`); setMessage("Role deleted."); load(); }
+    try { await del(`/auth/admin/roles/${id}`); toast("Role deleted"); load(); }
     catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
   async function remove(id: number) {
@@ -130,7 +131,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
     try {
       await put("/auth/admin/settings", { [key]: value });
       setFlags((f) => ({ ...f, [key]: value }));
-      setMessage("Setting saved. It applies to everyone immediately.");
+      toast("Setting saved. It applies to everyone immediately.");
     } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   }
 

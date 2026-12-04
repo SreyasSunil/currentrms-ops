@@ -1,0 +1,61 @@
+import { useEffect, useState } from "react";
+
+/**
+ * Boot screen: a radar sweeping over "jobs" with a live pulse trace — the app
+ * watches Current RMS. Shown once per browser session while the session is
+ * checked, at least MIN_MS so it never flashes, then fades out.
+ */
+const MIN_MS = 1700;
+const LINES = ["Connecting to Current RMS…", "Reading work orders…", "Checking monitoring rules…", "Preparing your dashboard…"];
+const BLIPS = [[62, 30], [28, 58], [70, 66], [44, 22], [80, 46], [36, 76]];
+
+export function shouldShowSplash(): boolean {
+  try {
+    if (sessionStorage.getItem("currentrms.splashShown") === "1") return false;
+  } catch { /* storage blocked: still fine to show */ }
+  return true;
+}
+
+export default function Splash({ ready, onDone }: { ready: boolean; onDone: () => void }) {
+  const [line, setLine] = useState(0);
+  const [minElapsed, setMinElapsed] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => setMinElapsed(true), MIN_MS);
+    const l = window.setInterval(() => setLine((n) => (n + 1) % LINES.length), 650);
+    return () => { window.clearTimeout(t); window.clearInterval(l); };
+  }, []);
+
+  useEffect(() => {
+    if (!ready || !minElapsed || leaving) return;
+    setLeaving(true);
+    try { sessionStorage.setItem("currentrms.splashShown", "1"); } catch { /* ignore */ }
+    const t = window.setTimeout(onDone, 520);
+    return () => window.clearTimeout(t);
+  }, [ready, minElapsed, leaving, onDone]);
+
+  return (
+    <div className={`splash ${leaving ? "leaving" : ""}`} role="status" aria-label="Loading Current RMS Monitoring">
+      <div className="splash-glow" />
+      <div className="splash-radar" aria-hidden="true">
+        <div className="radar-ring r1" /><div className="radar-ring r2" /><div className="radar-ring r3" />
+        <div className="radar-cross" />
+        <div className="radar-sweep" />
+        {BLIPS.map(([x, y], i) => (
+          <span key={i} className="radar-blip" style={{ left: `${x}%`, top: `${y}%`, animationDelay: `${i * 0.33}s` }} />
+        ))}
+        <div className="splash-mark">CR</div>
+      </div>
+      <svg className="splash-pulse" viewBox="0 0 300 40" aria-hidden="true">
+        <path d="M0 20 H70 L82 20 L90 6 L100 34 L110 12 L118 20 H180 L190 20 L198 9 L207 31 L215 20 H300" />
+      </svg>
+      <div className="splash-title">
+        <strong>Current RMS</strong>
+        <span>Monitoring &amp; Operations</span>
+      </div>
+      <p className="splash-line" key={line}>{LINES[line]}</p>
+      <div className="splash-bar"><span /></div>
+    </div>
+  );
+}

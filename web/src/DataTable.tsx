@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ColumnDef, Pagination } from "./types";
 import { dateTime } from "./types";
+import { toast } from "./experience/Toast";
 import { SkeletonTable } from "./Skeleton";
 
 type SortDir = "asc" | "desc" | null;
@@ -184,7 +185,11 @@ export function DataTable<T extends { id?: number }>({
     setExporting(true);
     try {
       const all = fetchAllForExport ? await fetchAllForExport() : sorted;
-      downloadCsv(`${exportName ?? tableId}-${new Date().toISOString().slice(0, 10)}.csv`, shown, all);
+      const file = `${exportName ?? tableId}-${new Date().toISOString().slice(0, 10)}.csv`;
+      downloadCsv(file, shown, all);
+      toast(`Exported ${all.length.toLocaleString()} row${all.length === 1 ? "" : "s"}`, { detail: file });
+    } catch (e) {
+      toast("Export failed", { tone: "error", detail: e instanceof Error ? e.message : String(e) });
     } finally { setExporting(false); }
   }
 

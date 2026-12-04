@@ -17,6 +17,11 @@ import { progressOf } from "./types";
 import { ItemsCoverageNote, GlobalItemsCoverageNote } from "./CoverageNote";
 import OpportunityDrawer from "./OpportunityDetail";
 import WorkOrderGantt from "./Gantt";
+import { Toaster, toast } from "./experience/Toast";
+import BackToTop from "./experience/BackToTop";
+import { useShortcuts, ShortcutsHelp } from "./experience/Shortcuts";
+import Welcome, { useCountUp } from "./experience/Welcome";
+import { useNavTooltip } from "./experience/NavTooltip";
 import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible, setDisplayTimeZone } from "./types";
 import {
   SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
@@ -28,6 +33,26 @@ const BASE_NAV = [
   "Product Groups", "Monitoring Rules", "Notifications", "Synchronization Logs", "Settings",
 ] as const;
 type PageName = (typeof BASE_NAV)[number] | "Admin";
+
+/** KPI number that counts up when it first appears or changes. */
+function CountUp({ value }: { value: number }) {
+  return <>{useCountUp(value).toLocaleString()}</>;
+}
+
+/** What each section is for — shown as the sidebar tooltip. */
+const NAV_HELP: Record<string, string> = {
+  Dashboard: "Today at a glance: KPIs, the work order schedule, values and what's coming up",
+  Opportunities: "Every quotation and order you can see — search, filter, sort and export",
+  "Work Orders": "Confirmed jobs only (Order stage)",
+  "Upcoming Jobs": "Jobs starting today, tomorrow, this week or the next 30 days",
+  "Product Monitoring": "Your equipment catalogue and which jobs use each item",
+  "Product Groups": "Departments / product groups and how much they are used",
+  "Monitoring Rules": "Automatic checks that watch for jobs you care about",
+  Notifications: "Alerts raised when a rule finds new jobs",
+  "Synchronization Logs": "History of data pulls from Current RMS",
+  Settings: "Connection status and synchronisation",
+  Admin: "Users, roles and data visibility",
+};
 
 
 type SortDir = "asc" | "desc" | null;
@@ -177,8 +202,20 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
     { key: "state_name", label: "Stage", render: (r) => <span className="chip">{r.state_name ?? "Unknown"}</span> },
     { key: "starts_at", label: "Starts", render: (r) => date(r.starts_at) },
   ];
+  const scopeName: Record<string, string> = {
+    all: "across all dates", this_year: "this year", this_month: "this month", today: "today",
+    next_7_days: "in the next 7 days", next_30_days: "in the next 30 days", this_week: "this week", custom: "in this range",
+  };
+  const summary = `${k.workOrders.toLocaleString()} work orders and ${k.quotations.toLocaleString()} quotations ${scopeName[scope] ?? "in view"} — `
+    + `${k.upcomingCount.toLocaleString()} of them still to start.`;
   return (
     <div className="stack">
+      {user && <Welcome user={user} summary={summary} actions={[
+        { icon: "🗓", label: "Jobs starting soon", hint: "Upcoming jobs, next 30 days", onClick: () => go("Upcoming Jobs") },
+        { icon: "✅", label: "Work orders", hint: "Confirmed jobs, soonest first", onClick: () => go("Work Orders") },
+        { icon: "🔔", label: "Notifications", hint: "What your rules found", onClick: () => go("Notifications") },
+        { icon: "⌨", label: "Keyboard shortcuts", hint: "Press ? anywhere", onClick: () => window.dispatchEvent(new Event("shortcuts:open")) },
+      ]} />}
       <div className="card">
         <div className="card-body timeframe-bar">
           <span className="timeframe-label">Viewing</span>
@@ -211,7 +248,8 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
       )}
       <div className="metrics">
         {metrics.map((m) => <div className={`metric ${m.tone}`} key={m.label} title={m.title}>
-          <span className="metric-label">{m.label}</span><span className="metric-value">{m.value}</span>
+          <span className="metric-label">{m.label}</span>
+          <span className="metric-value">{typeof m.value === "number" ? <CountUp value={m.value} /> : m.value}</span>
         </div>)}
       </div>
       <ItemsCoverageNote coverage={k.itemsCoverage} />
@@ -796,7 +834,7 @@ function NotificationsPage({ user }: { user: AuthUser }) {
         <Toggle checked={showGone} label="Show “no longer matching”"
           description={`${hiddenCount} informational notice${hiddenCount === 1 ? "" : "s"}`}
           onChange={setShowGone} />
-        <button className="btn" onClick={async () => { await post("/notifications/read-all"); changed(); }}>Mark all read</button>
+        <button className="btn" onClick={async () => { await post("/notifications/read-all"); changed(); toast("All notifications marked read"); }}>Mark all read</button>
       </div>}>
       {loading && !data ? <SkeletonList rows={4} /> : error ? <ErrorBox message={error} /> : (
         <div className="notifications">
@@ -840,7 +878,7 @@ function NotificationsPage({ user }: { user: AuthUser }) {
                   ) : n.body && <pre>{n.body}</pre>}
                   <div className="row-actions">
                     {!n.read && <button className="btn small" onClick={async () => { await post(`/notifications/${n.id}/read`); changed(); }}>Mark read</button>}
-                    {canManage(user) && <button className="btn small danger" onClick={async () => { await del(`/notifications/${n.id}`); changed(); }}>Delete</button>}
+                    {canManage(user) && <button className="btn small danger" onClick={async () => { await del(`/notifications/${n.id}`); changed(); toast("Notification deleted", { tone: "info" }); }}>Delete</button>}
                   </div>
                 </div>
               );
@@ -925,7 +963,7 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
         if (!alive) return;
         setSyncStatus(status);
         // Refresh meta only once, when a run actually finishes.
-        if (wasRunning.current && !status.running) reload();
+        if (wasRunning.current && !status.running) { reload(); toast("Sync finished", { detail: "The latest data from Current RMS is now in use." }); }
         wasRunning.current = status.running;
       })
       .catch(() => undefined);
@@ -938,7 +976,7 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
     setSyncing(true); setMsg(null); wasRunning.current = true;
     try {
       await post("/sync");
-      setMsg("Sync started — progress is shown below.");
+      setMsg("Sync started — progress is shown below."); toast("Sync started", { tone: "info", detail: "Only changes since the last sync are fetched." });
     } catch (e) { setMsg(`Sync failed to start: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setSyncing(false); }
   }
@@ -946,7 +984,7 @@ function SettingsPage({ user, go }: { user: AuthUser; go: (p: PageName) => void 
     setSyncing(true); setMsg(null); wasRunning.current = true;
     try {
       await post("/sync/backfill");
-      setMsg("Backfill started. It can take a while; routine syncs wait until it finishes.");
+      setMsg("Backfill started. It can take a while; routine syncs wait until it finishes."); toast("History backfill started", { tone: "info" });
     } catch (e) { setMsg(`Backfill failed to start: ${e instanceof Error ? e.message : String(e)}`); }
     finally { setSyncing(false); }
   }
@@ -1029,6 +1067,42 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
 
   const [moneyOn, setMoneyOn] = useState(() => isMoneyVisible());
   const [, forceZoneRender] = useState(0);
+  // The boot splash (main.tsx) waits for this: session checked, app or login on screen.
+  useEffect(() => { if (!checking) window.dispatchEvent(new Event("app:ready")); }, [checking]);
+  const [collapsed, setCollapsed] = usePreference<boolean>("sidebar.collapsed", false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const navTip = useNavTooltip();
+  const toggleTheme = () => {
+    setTheme((t) => { const next = t === "dark" ? "light" : "dark"; announce(`${next} mode enabled`); return next; });
+  };
+  const toggleValues = () => {
+    setMoneyOn((on) => {
+      const next = !on; setMoneyVisible(next);
+      toast(next ? "Values are visible" : "Values are hidden", { tone: "info", detail: next ? "Prices and totals now show where you're allowed to see them." : undefined });
+      return next;
+    });
+  };
+  const navPages: readonly string[] = user?.role === "super_admin" ? [...BASE_NAV, "Admin"] : BASE_NAV;
+  useShortcuts({
+    pages: user ? navPages : [],
+    go: (p) => { if (user) { setPage(p as PageName); window.scrollTo({ top: 0 }); } },
+    toggleSidebar: () => setCollapsed((c) => !c),
+    toggleTheme,
+    toggleValues: user?.role === "super_admin" ? toggleValues : undefined,
+    openHelp: () => { if (user) setHelpOpen(true); },
+  });
+  useEffect(() => {
+    const open = () => setHelpOpen(true);
+    window.addEventListener("shortcuts:open", open);
+    return () => window.removeEventListener("shortcuts:open", open);
+  }, []);
+  /** Overlays shared by every screen (toasts). The boot splash lives in main.tsx. */
+  const chrome = (node: ReactNode) => (
+    <>
+      {node}
+      <Toaster />
+    </>
+  );
   useEffect(() => {
     // Don't call the protected endpoint before sign-in (avoids a spurious 401).
     if (!getToken()) return;
@@ -1082,7 +1156,7 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
     return () => { alive = false; window.clearInterval(timer); window.removeEventListener("notifications:changed", load); };
   }, [user, page]);
 
-  if (checking) return (
+  if (checking) return chrome(
     <div className="login-page">
       <div className="login-orb orb-one" /><div className="login-orb orb-two" />
       <div className="login-card">
@@ -1093,7 +1167,7 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
       </div>
     </div>
   );
-  if (!user && pendingApproval) return (
+  if (!user && pendingApproval) return chrome(
     <div className="login-page">
       <div className="login-orb orb-one" /><div className="login-orb orb-two" />
       <div className="login-card">
@@ -1124,20 +1198,33 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
       </div>
     </div>
   );
-  if (!user) return <Login onSignedIn={setUser} clerkEnabled={!localOnly && Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY)} />;
+  if (!user) return chrome(<Login onSignedIn={setUser} clerkEnabled={!localOnly && Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY)} />);
 
-  const nav: readonly string[] = user.role === "super_admin" ? [...BASE_NAV, "Admin"] : BASE_NAV;
+  const nav = navPages;
+  const go = (p: PageName) => { setPage(p); window.scrollTo({ top: 0 }); };
 
-  return (
-    <div className="app">
+  return chrome(
+    <div className={`app ${collapsed ? "sidebar-collapsed" : ""}`}>
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar">
-        <div className="brand"><div className="brand-mark">CR</div><div><strong>Current RMS</strong><small>Monitoring &amp; Operations</small></div></div>
+        <div className="brand">
+          <div className="brand-mark">CR</div>
+          <div className="brand-text"><strong>Current RMS</strong><small>Monitoring &amp; Operations</small></div>
+          <button className="sidebar-toggle" onClick={() => setCollapsed((c) => !c)}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!collapsed}
+            title={`${collapsed ? "Expand" : "Collapse"} sidebar  ( [ )`}>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+              strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6" /></svg>
+          </button>
+        </div>
         <nav aria-label="Main navigation">
           {nav.map((item) => (
             <button key={item} className={`nav-item ${page === item ? "active" : ""}`}
-              onClick={() => setPage(item as PageName)}>
-              <Icon name={item} /><span>{item}</span>
+              {...navTip.bind(item, NAV_HELP[item])}
+              aria-label={collapsed ? item : undefined} aria-description={NAV_HELP[item]}
+              aria-current={page === item ? "page" : undefined}
+              onClick={() => go(item as PageName)}>
+              <Icon name={item} /><span className="nav-label">{item}</span>
               {item === "Notifications" && unread > 0 && (
                 <span className="nav-badge" aria-label={`${unread} unread`}>{unread > 99 ? "99+" : unread}</span>
               )}
@@ -1148,34 +1235,38 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
           <span className={`dot ${user.status === "approved" ? "green" : "grey"}`} aria-hidden="true" />
           <span>{user.name || user.email}</span>
           <small>{roleLabel(user)}</small>
-          <button className="btn small" onClick={async () => {
+          <button className="btn small foot-signout" title="Sign out" onClick={async () => {
             if (onExternalSignOut) { onExternalSignOut(); setUser(null); return; }
             await post("/auth/logout"); setToken(null); setUser(null);
-          }}>Sign out</button>
+          }}>{collapsed ? "⏻" : "Sign out"}</button>
         </div>
       </aside>
-      <main className="main" id="main-content">
+      <main className="main" id="main-content" tabIndex={-1}>
         <header className="topbar">
-          <div><h1>{page}</h1><p>Live view of your locally synced Current RMS data</p></div>
+          <div><h1 key={page}>{page}</h1><p>Live view of your locally synced Current RMS data</p></div>
           <div className="topbar-right">
+            <button className="btn theme-toggle kbd-hint" onClick={() => setHelpOpen(true)} title="Keyboard shortcuts">
+              <kbd>?</kbd> Shortcuts
+            </button>
             <button className="btn theme-toggle" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}
-              title="Toggle light / dark mode"
-              onClick={() => { const next = theme === "dark" ? "light" : "dark"; setTheme(next); announce(`${next} mode enabled`); }}>
+              title="Toggle light / dark mode  ( t )" onClick={toggleTheme}>
               {theme === "dark" ? "☀ Light" : "☾ Dark"}
             </button>
             {user.role === "super_admin" && (
               <button className="btn theme-toggle" aria-pressed={moneyOn}
-                title="Show or hide monetary values"
-                onClick={() => { const next = !moneyOn; setMoneyOn(next); setMoneyVisible(next); announce(next ? "Values visible" : "Values hidden"); }}>
+                title="Show or hide monetary values  ( v )" onClick={toggleValues}>
                 {moneyOn ? "◉ Values" : "◌ Values"}
               </button>
             )}
             <span className="muted">{user.email}</span>
           </div>
         </header>
-        <div className="content fade-in" key={page}>
+        <ShortcutsHelp open={helpOpen} onClose={() => setHelpOpen(false)} pages={nav} />
+        {navTip.node}
+        <BackToTop />
+        <div className="content page-enter" key={page}>
           <Suspense fallback={<div className="loading-panel"><Spinner label="Loading page…" /></div>}>
-          {page === "Dashboard" && <DashboardPage go={setPage} user={user} />}
+          {page === "Dashboard" && <DashboardPage go={go} user={user} />}
           {page === "Opportunities" && <OpportunitiesPage user={user} />}
           {page === "Work Orders" && <WorkOrdersPage user={user} />}
           {page === "Upcoming Jobs" && <UpcomingPage user={user} />}
@@ -1184,7 +1275,7 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
           {page === "Monitoring Rules" && <RulesPage user={user} />}
           {page === "Notifications" && <NotificationsPage user={user} />}
           {page === "Synchronization Logs" && <SyncLogsPage />}
-          {page === "Settings" && <SettingsPage user={user} go={setPage} />}
+          {page === "Settings" && <SettingsPage user={user} go={go} />}
           {page === "Admin" && <AdminPage user={user} />}
           </Suspense>
         </div>
