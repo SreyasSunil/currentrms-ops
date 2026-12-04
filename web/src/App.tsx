@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer } from "recharts";
-import { api, post, del, getToken, setToken, canManage, canSeeValues, type AuthUser } from "./api";
+import { api, post, del, getToken, setToken, canManage, canSeeValues, canSeeSales, type AuthUser } from "./api";
 const RulesPage = lazy(() => import("./RulesPage"));
 const AdminPage = lazy(() => import("./AdminPage"));
 const Login = lazy(() => import("./Login"));
@@ -17,6 +17,7 @@ import { progressOf } from "./types";
 import { ItemsCoverageNote, GlobalItemsCoverageNote } from "./CoverageNote";
 import OpportunityDrawer from "./OpportunityDetail";
 import WorkOrderGantt from "./Gantt";
+import SalesPage, { SalesSnapshot } from "./SalesPage";
 import { Toaster, toast } from "./experience/Toast";
 import BackToTop from "./experience/BackToTop";
 import { useShortcuts, ShortcutsHelp } from "./experience/Shortcuts";
@@ -33,7 +34,7 @@ const BASE_NAV = [
   "Dashboard", "Opportunities", "Work Orders", "Upcoming Jobs", "Product Monitoring",
   "Product Groups", "Monitoring Rules", "Notifications", "Synchronization Logs", "Settings",
 ] as const;
-type PageName = (typeof BASE_NAV)[number] | "Admin";
+type PageName = (typeof BASE_NAV)[number] | "Admin" | "Sales";
 
 /** KPI number that counts up when it first appears or changes. */
 function CountUp({ value }: { value: number }) {
@@ -42,6 +43,7 @@ function CountUp({ value }: { value: number }) {
 
 /** What each section is for — shown as the sidebar tooltip. */
 const NAV_HELP: Record<string, string> = {
+  Sales: "Order and quotation values: trends, salespeople, customers, product groups and countries",
   Dashboard: "Today at a glance: KPIs, the work order schedule, values and what's coming up",
   Opportunities: "Every quotation and order you can see — search, filter, sort and export",
   "Work Orders": "Confirmed jobs only (Order stage)",
@@ -255,6 +257,7 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
       </div>
       <ItemsCoverageNote coverage={k.itemsCoverage} />
       {/* Has its own Week/Month/Quarter/Year scale, independent of "Viewing". */}
+      {canSeeSales(user) && <SalesSnapshot onOpen={() => go("Sales")} />}
       <WorkOrderGantt user={user} />
       <div className="grid-2">
         {/* The state split is already in the KPI tiles; users who may see values get the money view here instead. */}
@@ -1079,11 +1082,16 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
   const toggleValues = () => {
     setMoneyOn((on) => {
       const next = !on; setMoneyVisible(next);
+      window.dispatchEvent(new Event("values:changed"));
       toast(next ? "Values are visible" : "Values are hidden", { tone: "info", detail: next ? "Prices and totals now show where you're allowed to see them." : undefined });
       return next;
     });
   };
-  const navPages: readonly string[] = user?.role === "super_admin" ? [...BASE_NAV, "Admin"] : BASE_NAV;
+  // Sales sits right after Dashboard, only for roles with the Sales module.
+  const navPages: readonly string[] = [
+    "Dashboard", ...(canSeeSales(user) ? ["Sales"] : []), ...BASE_NAV.slice(1),
+    ...(user?.role === "super_admin" ? ["Admin"] : []),
+  ];
   useShortcuts({
     pages: user ? navPages : [],
     go: (p) => { if (user) { setPage(p as PageName); window.scrollTo({ top: 0 }); } },
@@ -1092,6 +1100,12 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
     toggleValues: user?.role === "super_admin" ? toggleValues : undefined,
     openHelp: () => { if (user) setHelpOpen(true); },
   });
+  // Keep the top-bar Values switch in step when a page turns values on itself.
+  useEffect(() => {
+    const sync = () => setMoneyOn(isMoneyVisible());
+    window.addEventListener("values:changed", sync);
+    return () => window.removeEventListener("values:changed", sync);
+  }, []);
   useEffect(() => {
     const open = () => setHelpOpen(true);
     window.addEventListener("shortcuts:open", open);
@@ -1278,6 +1292,7 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
           {page === "Synchronization Logs" && <SyncLogsPage />}
           {page === "Settings" && <SettingsPage user={user} go={go} />}
           {page === "Admin" && <AdminPage user={user} />}
+          {page === "Sales" && (canSeeSales(user) ? <SalesPage user={user} /> : <div className="card"><div className="card-body"><p className="empty">Your role does not include the Sales module.</p></div></div>)}
           </Suspense>
         </div>
       </main>

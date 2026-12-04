@@ -11,6 +11,7 @@ const TIPS = [
   { title: "Press ? for shortcuts", text: "g then d, o, w, u… jumps between pages; / focuses search; [ collapses the sidebar." },
   { title: "Export what you see", text: "Every table has Export CSV: it exports all rows matching your current filters." },
   { title: "Schedule views", text: "The work order schedule has Week, Month, Quarter and Year views; hover a bar for its phases." },
+  { title: "Sales reports", text: "If your role includes Sales, the Sales page breaks values down by month, salesperson, customer, product group and country." },
   { title: "Rules watch for you", text: "Monitoring rules re-check after every sync and post to Notifications when new jobs match." },
 ];
 const ONBOARDED_KEY = "currentrms.onboarded";

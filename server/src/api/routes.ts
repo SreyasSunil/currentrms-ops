@@ -20,6 +20,7 @@ import { visibilityFor, opportunityIdsForGroups, type Visibility } from "../auth
 import { resolveTimeZone, bucketKey, parseInstant, resolveDateScope, startOfDay, addDays, todayInZone } from "../domain/duration.js";
 import { inDayRange, dayKey } from "../domain/display.js";
 import { buildItemTree } from "../domain/itemTree.js";
+import { registerSalesRoutes, groupValues } from "./sales.js";
 import { windowStart } from "../sync/engine.js";
 import {
   createRule,
@@ -53,6 +54,7 @@ interface ListQuery {
   q?: unknown; state?: unknown; status?: unknown; scope?: unknown;
   workOrdersOnly?: unknown; from?: unknown; to?: unknown;
   country?: unknown; owner?: unknown; venue?: unknown; group?: unknown;
+  currency?: unknown; dateField?: unknown;
 }
 
 function intParam(v: unknown, fallback: number, min: number, max: number): number {
@@ -78,6 +80,10 @@ function listParams(req: Request) {
     owner: q.owner !== undefined && q.owner !== "" ? Number(q.owner) : null,
     venue: q.venue !== undefined && q.venue !== "" ? Number(q.venue) : null,
     group: q.group !== undefined && q.group !== "" && Number.isInteger(Number(q.group)) ? Number(q.group) : null,
+    /** Sales detail: only jobs priced in this currency ("Unknown" = no venue country). */
+    currency: typeof q.currency === "string" && q.currency ? q.currency : null,
+    /** Which date from/to applies to: the job's start (default) or when it was created. */
+    dateField: q.dateField === "created" ? "crm_created_at" as const : "starts_at" as const,
   };
 }
 
@@ -108,8 +114,10 @@ function filterRows(rows: Record<string, unknown>[], req: Request): Record<strin
     }
     if (p.from || p.to) {
       // Compare calendar days in the document timezone, not UTC string slices.
-      if (!inDayRange(r.starts_at ?? r.ends_at, p.from, p.to, tz())) return false;
+      const day = p.dateField === "crm_created_at" ? r.crm_created_at : (r.starts_at ?? r.ends_at);
+      if (!inDayRange(day, p.from, p.to, tz())) return false;
     }
+    if (p.currency && String(r.currency ?? "Unknown") !== p.currency) return false;
     if (p.country && String(r.country_code ?? "") !== p.country) return false;
     if (p.owner != null && Number(r.owned_by) !== p.owner) return false;
     if (p.venue != null && Number(r.venue_id) !== p.venue) return false;
@@ -377,6 +385,7 @@ export function warmCaches(): void {
       const groups = parsePermissions(r.permissions)?.productGroupIds;
       if (groups?.length) opportunityIdsForGroups(groups);
     }
+    groupValues(); // Sales by product group
     console.log(`[cache] warmed in ${Date.now() - started} ms`);
   } catch (err) {
     console.warn("[cache] warm-up skipped:", err instanceof Error ? err.message : err);
@@ -985,6 +994,8 @@ export function createApiRouter(): Router {
   api.delete("/notifications/:id", requireManager, (req, res) => {
     res.json({ deleted: run("DELETE FROM notifications WHERE id = ?", [Number(req.params.id)]).changes > 0 });
   });
+
+  registerSalesRoutes(api, { allOpportunities, vis, tz });
 
   return api;
 }

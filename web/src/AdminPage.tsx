@@ -14,11 +14,11 @@ interface Flags { include_quotations: boolean; hide_pricing: boolean }
 
 interface RolePerms {
   valueVisibility: boolean; quotationVisibility: boolean;
-  manageRules: boolean; productGroupIds: number[] | null;
+  manageRules: boolean; productGroupIds: number[] | null; salesAccess: boolean;
 }
 
 // Least privilege: a new role sees no prices or quotations until the admin ticks them.
-const DEFAULT_ROLE_PERMS: RolePerms = { valueVisibility: false, quotationVisibility: false, manageRules: false, productGroupIds: null };
+const DEFAULT_ROLE_PERMS: RolePerms = { valueVisibility: false, quotationVisibility: false, manageRules: false, productGroupIds: null, salesAccess: false };
 
 export default function AdminPage({ user }: { user: AuthUser }) {
   const [users, setUsers] = useState<ManagedUser[]>([]);
@@ -105,6 +105,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
         valueVisibility: newRolePerms.valueVisibility,
         quotationVisibility: newRolePerms.quotationVisibility,
         manageRules: newRolePerms.manageRules,
+        salesAccess: newRolePerms.valueVisibility && newRolePerms.salesAccess,
         productGroupIds: newRolePerms.productGroupIds,
       },
     };
@@ -225,12 +226,20 @@ export default function AdminPage({ user }: { user: AuthUser }) {
                   Manage monitoring rules
                 </label>
                 <label className="role-perm">
-                  <input type="checkbox" checked={newRolePerms.valueVisibility} onChange={(e) => setNewRolePerms({ ...newRolePerms, valueVisibility: e.target.checked })} />
+                  {/* Turning values off also turns Sales off: sales reports are values. */}
+                  <input type="checkbox" checked={newRolePerms.valueVisibility} onChange={(e) => setNewRolePerms({ ...newRolePerms, valueVisibility: e.target.checked, salesAccess: e.target.checked && newRolePerms.salesAccess })} />
                   See monetary values
                 </label>
                 <label className="role-perm">
                   <input type="checkbox" checked={newRolePerms.quotationVisibility} onChange={(e) => setNewRolePerms({ ...newRolePerms, quotationVisibility: e.target.checked })} />
                   See quotations
+                </label>
+                <label className={`role-perm ${newRolePerms.valueVisibility ? "" : "disabled"}`}
+                  title={newRolePerms.valueVisibility ? "Sales page and dashboard sales charts" : "Needs “See monetary values”"}>
+                  <input type="checkbox" disabled={!newRolePerms.valueVisibility}
+                    checked={newRolePerms.valueVisibility && newRolePerms.salesAccess}
+                    onChange={(e) => setNewRolePerms({ ...newRolePerms, salesAccess: e.target.checked })} />
+                  Sales module
                 </label>
               </div>
             </fieldset>
@@ -282,6 +291,7 @@ export default function AdminPage({ user }: { user: AuthUser }) {
                   <span className={`perm-chip ${r.permissions.quotationVisibility ? "on" : "off"}`}>
                     {r.permissions.quotationVisibility ? "Sees quotations" : "Orders only"}</span>
                   {r.permissions.manageRules && <span className="perm-chip on">Manages rules</span>}
+                  {r.permissions.salesAccess && r.permissions.valueVisibility && <span className="perm-chip on">Sales</span>}
                   <span className="perm-chip">
                     {r.permissions.productGroupIds?.length
                       ? r.permissions.productGroupIds.map((id) => groups.find((g) => Number(g.id) === id)?.name ?? `#${id}`).join(", ")

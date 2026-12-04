@@ -229,6 +229,24 @@ export function requireSuperAdmin(req: Request, res: Response, next: NextFunctio
   next();
 }
 
+/**
+ * Sales module access. Sales figures are monetary values, so the role must
+ * also be allowed to see values; the super admin always has access.
+ */
+export function canSeeSales(user?: User | null): boolean {
+  if (!user) return false;
+  if (isSuperAdmin(user)) return true;
+  const p = effectivePermissions(user);
+  return p.salesAccess && p.valueVisibility;
+}
+
+/** Route guard for every /api/sales endpoint. */
+export function requireSales(req: Request, res: Response, next: NextFunction): void {
+  if (!req.user) { res.status(401).json({ error: "Sign in required." }); return; }
+  if (!canSeeSales(req.user)) { res.status(403).json({ error: "Your role does not include the Sales module." }); return; }
+  next();
+}
+
 /** Managers (admin or super admin) may edit rules and approve changes. */
 export function requireManager(req: Request, res: Response, next: NextFunction): void {
   if (!req.user) { res.status(401).json({ error: "Sign in required." }); return; }
@@ -324,12 +342,14 @@ export interface RolePermissions {
   /** null = all product groups; otherwise the only groups this role may see. */
   productGroupIds: number[] | null;
   manageRules: boolean;
+  /** Sales module (reports on order and quotation values). Needs valueVisibility too. */
+  salesAccess: boolean;
 }
 
 const BUILTIN_PERMISSIONS: Record<Role, RolePermissions> = {
-  super_admin: { valueVisibility: true, quotationVisibility: true, productGroupIds: null, manageRules: true },
-  admin: { valueVisibility: true, quotationVisibility: true, productGroupIds: null, manageRules: true },
-  viewer: { valueVisibility: false, quotationVisibility: false, productGroupIds: null, manageRules: false },
+  super_admin: { valueVisibility: true, quotationVisibility: true, productGroupIds: null, manageRules: true, salesAccess: true },
+  admin: { valueVisibility: true, quotationVisibility: true, productGroupIds: null, manageRules: true, salesAccess: true },
+  viewer: { valueVisibility: false, quotationVisibility: false, productGroupIds: null, manageRules: false, salesAccess: false },
 };
 
 /**
@@ -354,6 +374,7 @@ export function parsePermissions(json: string | null | undefined): RolePermissio
       quotationVisibility: Boolean(p.quotationVisibility),
       productGroupIds: normalizeGroupIds(p.productGroupIds),
       manageRules: Boolean(p.manageRules),
+      salesAccess: Boolean(p.salesAccess),
     };
   } catch {
     return null;

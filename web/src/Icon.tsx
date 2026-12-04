@@ -1,6 +1,7 @@
 /** Small, consistent line icons for the navigation. No icon library needed. */
 const PATHS: Record<string, string[]> = {
   Dashboard: ["M3 3h7v7H3z", "M14 3h7v4h-7z", "M14 10h7v11h-7z", "M3 13h7v8H3z"],
+  Sales: ["M3 20h18", "M6 16v-4", "M11 16V8", "M16 16v-6", "M5 9l5-4 4 3 6-5", "M17 3h3v3"],
   Opportunities: ["M6 3h9l5 5v13H6z", "M15 3v5h5", "M9 13h8", "M9 17h6"],
   "Work Orders": ["M4 4h16v16H4z", "M8 12l3 3 5-6"],
   "Upcoming Jobs": ["M4 6h16v14H4z", "M4 10h16", "M8 3v4", "M16 3v4", "M8 14h3"],

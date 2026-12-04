@@ -9,8 +9,13 @@ export interface AuthUser {
   permissions?: {
     valueVisibility: boolean; quotationVisibility: boolean;
     productGroupIds: number[] | null; manageRules: boolean;
+    salesAccess?: boolean;
   };
 }
+
+/** May open the Sales module (needs value permission too; mirrors the server's canSeeSales). */
+export const canSeeSales = (u?: AuthUser | null): boolean =>
+  u?.role === "super_admin" || (Boolean(u?.permissions?.salesAccess) && Boolean(u?.permissions?.valueVisibility));
 
 /** May trigger syncs, run rules and delete notifications. */
 export const canManage = (u?: AuthUser | null): boolean =>

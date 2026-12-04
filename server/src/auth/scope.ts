@@ -36,7 +36,7 @@ const groupIdsCache = new Map<string, { signal: string; at: number; ids: Readonl
 const GROUP_CACHE_TTL_MS = 10 * 60_000;
 const GROUP_CACHE_MIN_AGE_DURING_SYNC_MS = 30_000;
 
-function itemsSignal(): { key: string; running: boolean } {
+export function itemsSignal(): { key: string; running: boolean } {
   const s = get<{ n: number; id: number | null; p: number | null; u: number | null; running: number }>(
     `SELECT COUNT(*) n, MAX(id) id, SUM(pages_fetched) p, SUM(records_upserted) u, SUM(status = 'running') running
        FROM sync_runs WHERE entity IN ('opportunity_items', 'products')`,

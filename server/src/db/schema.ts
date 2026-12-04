@@ -264,6 +264,8 @@ CREATE INDEX IF NOT EXISTS idx_items_type_cover   ON opportunity_items(item_type
 CREATE INDEX IF NOT EXISTS idx_items_product_cover ON opportunity_items(product_id, opportunity_id);
 --   rule evaluation (monitoring/rules.ts loadDataset): every column it reads
 CREATE INDEX IF NOT EXISTS idx_items_rules_cover  ON opportunity_items(opportunity_id, id, item_id, item_type, product_id, product_group_id, is_group, is_subtotal, name);
+--   sales by product group (api/sales.ts): line values per job and group
+CREATE INDEX IF NOT EXISTS idx_items_sales_cover  ON opportunity_items(item_type, opportunity_id, product_id, product_group_id, is_group, is_subtotal, charge_total);
 
 -- ---------------------------------------------------------------------
 -- Activities (diary tasks — retained for scheduling context)

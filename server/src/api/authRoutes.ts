@@ -283,6 +283,7 @@ export function createAuthRouter(): Router {
       quotationVisibility: Boolean(p.quotationVisibility),
       productGroupIds: ids,
       manageRules: Boolean(p.manageRules),
+      salesAccess: Boolean(p.salesAccess),
     });
   }
 

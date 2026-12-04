@@ -33,6 +33,7 @@ export interface CustomRolePermissions {
   quotationVisibility: boolean;
   productGroupIds: number[] | null;
   manageRules: boolean;
+  salesAccess?: boolean;
 }
 
 export interface CustomRole {

@@ -6,7 +6,7 @@ import { useEffect, useRef } from "react";
  * browser shortcuts keep working.
  */
 export const GO_KEYS: Array<{ key: string; page: string }> = [
-  { key: "d", page: "Dashboard" }, { key: "o", page: "Opportunities" }, { key: "w", page: "Work Orders" },
+  { key: "d", page: "Dashboard" }, { key: "c", page: "Sales" }, { key: "o", page: "Opportunities" }, { key: "w", page: "Work Orders" },
   { key: "u", page: "Upcoming Jobs" }, { key: "p", page: "Product Monitoring" }, { key: "g", page: "Product Groups" },
   { key: "r", page: "Monitoring Rules" }, { key: "n", page: "Notifications" }, { key: "l", page: "Synchronization Logs" },
   { key: "s", page: "Settings" }, { key: "a", page: "Admin" },

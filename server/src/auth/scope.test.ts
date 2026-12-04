@@ -84,6 +84,7 @@ describe("parsePermissions / normalizeStoredRoles", () => {
     const row = db.get<{ permissions: string }>("SELECT permissions FROM custom_roles WHERE id = 2");
     assert.deepEqual(JSON.parse(row!.permissions), {
       valueVisibility: true, quotationVisibility: false, productGroupIds: null, manageRules: false,
+      salesAccess: false, // roles saved before the Sales module default to no access
     });
   });
 });
