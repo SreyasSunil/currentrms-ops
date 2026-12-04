@@ -10,6 +10,17 @@ interface Providers { password: boolean; microsoft: boolean; google: boolean; cl
  * (/local-login) which does not mount Clerk, so Clerk's sign-in modal can
  * never cover it — important for users on other devices.
  */
+/**
+ * The HTTPS address of this same page. The API's plain-HTTP port 4000 has its
+ * secure twin on 4443 (HTTPS_PORT); suggesting https://host:4000 led to
+ * "This page isn't working". The Vite dev port (5173) is already HTTPS.
+ */
+function secureUrl(): string {
+  const { hostname, port, pathname } = window.location;
+  const securePort = port === "4000" ? "4443" : port;
+  return `https://${hostname}${securePort ? `:${securePort}` : ""}${pathname}`;
+}
+
 export default function Login({
   onSignedIn, clerkEnabled = false,
 }: { onSignedIn?: (u: AuthUser) => void; clerkEnabled?: boolean }) {
@@ -76,8 +87,8 @@ export default function Login({
 
         {!window.isSecureContext && window.location.hostname !== "localhost" && (
           <p className="error-box">
-            Sign-in needs a secure connection. Open this page at{" "}
-            <code>https://{window.location.host}</code> and accept the local certificate once.
+            Sign-in needs a secure connection. Open{" "}
+            <a href={secureUrl()}>{secureUrl()}</a> and accept the local certificate once.
           </p>
         )}
 

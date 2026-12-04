@@ -144,7 +144,7 @@ body { background: var(--bg-base); }
   background: radial-gradient(ellipse at 50% 40%, #13254d 0%, #070d1a 62%); color: #e2e8f0;
   animation: fadeIn .25s ease both;
 }
-.splash.leaving { animation: splash-out .5s var(--ease-out) forwards; }
+.splash.leaving { animation: splash-out .5s var(--ease-out) forwards; pointer-events: none; }
 @keyframes splash-out { to { opacity: 0; transform: scale(1.04); filter: blur(4px); visibility: hidden; } }
 .splash-glow { position: absolute; width: 520px; height: 520px; border-radius: 50%; background: radial-gradient(circle, rgba(37, 99, 235, .28), transparent 65%); filter: blur(20px); animation: glow-breathe 3s ease-in-out infinite; }
 @keyframes glow-breathe { 50% { transform: scale(1.12); opacity: .7; } }

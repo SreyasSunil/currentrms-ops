@@ -5,6 +5,7 @@ import App from "./App";
 import ClerkGate from "./ClerkGate";
 import ClerkErrorBoundary from "./ClerkErrorBoundary";
 import Splash, { shouldShowSplash } from "./experience/Splash";
+import { onAppReady } from "./experience/bootSignal";
 import "./styles.css";
 import "./polish.css";
 import "./groups.css";
@@ -41,16 +42,17 @@ const tree = window.location.pathname === "/local-login" ? (
 /**
  * The boot splash sits above everything — including Clerk's own sign-in
  * check, which runs before <App/> mounts — until the app announces it has
- * finished checking the session ("app:ready"), or a safety timeout.
+ * finished checking the session (bootSignal), or a short safety timeout.
  */
 function Root() {
   const [splash, setSplash] = React.useState(shouldShowSplash);
   const [ready, setReady] = React.useState(false);
   React.useEffect(() => {
     const done = () => setReady(true);
-    window.addEventListener("app:ready", done);
-    const fallback = window.setTimeout(done, 8000);
-    return () => { window.removeEventListener("app:ready", done); window.clearTimeout(fallback); };
+    // onAppReady fires immediately if the app was ready before this ran.
+    const off = onAppReady(done);
+    const fallback = window.setTimeout(done, 4000);
+    return () => { off(); window.clearTimeout(fallback); };
   }, []);
   return <>{tree}{splash && <Splash ready={ready} onDone={() => setSplash(false)} />}</>;
 }

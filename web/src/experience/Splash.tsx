@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /**
  * Boot screen: a radar sweeping over "jobs" with a live pulse trace — the app
@@ -27,13 +27,20 @@ export default function Splash({ ready, onDone }: { ready: boolean; onDone: () =
     return () => { window.clearTimeout(t); window.clearInterval(l); };
   }, []);
 
+  // The removal timer must outlive re-renders: when it was cleared by the
+  // effect's own cleanup (re-run once `leaving` flipped), onDone never ran and
+  // the splash stayed in the page — visible wherever its fade-out animation
+  // didn't run to the end, covering the sign-in screen on other devices.
+  const onDoneRef = useRef(onDone);
+  onDoneRef.current = onDone;
+  const started = useRef(false);
   useEffect(() => {
-    if (!ready || !minElapsed || leaving) return;
+    if (!ready || !minElapsed || started.current) return;
+    started.current = true;
     setLeaving(true);
     try { sessionStorage.setItem("currentrms.splashShown", "1"); } catch { /* ignore */ }
-    const t = window.setTimeout(onDone, 520);
-    return () => window.clearTimeout(t);
-  }, [ready, minElapsed, leaving, onDone]);
+    window.setTimeout(() => onDoneRef.current(), 520);
+  }, [ready, minElapsed]);
 
   return (
     <div className={`splash ${leaving ? "leaving" : ""}`} role="status" aria-label="Loading Current RMS Monitoring">

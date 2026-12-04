@@ -3,6 +3,7 @@ import { useAuth, SignInButton } from "@clerk/react";
 import App from "./App";
 import Login from "./Login";
 import { getToken, setToken, setTokenProvider, type AuthUser } from "./api";
+import { markAppReady } from "./experience/bootSignal";
 import { Spinner } from "./Skeleton";
 
 /**
@@ -64,7 +65,7 @@ export default function ClerkGate() {
   // Signed out (or sign-in failed): the login screen is what shows, so the boot
   // splash can finish. When signed in, <App/> sends this after its own check.
   useEffect(() => {
-    if (isLoaded && (!isSignedIn || error)) window.dispatchEvent(new Event("app:ready"));
+    if (isLoaded && (!isSignedIn || error)) markAppReady();
   }, [isLoaded, isSignedIn, error]);
 
   function backToLogin() {

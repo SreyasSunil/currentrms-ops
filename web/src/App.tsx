@@ -22,6 +22,7 @@ import BackToTop from "./experience/BackToTop";
 import { useShortcuts, ShortcutsHelp } from "./experience/Shortcuts";
 import Welcome, { useCountUp } from "./experience/Welcome";
 import { useNavTooltip } from "./experience/NavTooltip";
+import { markAppReady } from "./experience/bootSignal";
 import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible, setDisplayTimeZone } from "./types";
 import {
   SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
@@ -1068,7 +1069,7 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
   const [moneyOn, setMoneyOn] = useState(() => isMoneyVisible());
   const [, forceZoneRender] = useState(0);
   // The boot splash (main.tsx) waits for this: session checked, app or login on screen.
-  useEffect(() => { if (!checking) window.dispatchEvent(new Event("app:ready")); }, [checking]);
+  useEffect(() => { if (!checking) markAppReady(); }, [checking]);
   const [collapsed, setCollapsed] = usePreference<boolean>("sidebar.collapsed", false);
   const [helpOpen, setHelpOpen] = useState(false);
   const navTip = useNavTooltip();
