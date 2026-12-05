@@ -10,7 +10,7 @@ database, then presents dashboards, filters, monitoring rules and alerts.
 
 ## Prerequisites
 
-- Node.js **v22.16+** (uses built-in `node:sqlite`; no native compilation)
+- Node.js **v22.5+** (22 LTS) (uses built-in `node:sqlite`; no native compilation)
 - npm 10+
 - A Current RMS API key (System Setup → Integrations → API)
 
@@ -80,7 +80,8 @@ full sync every `SYNC_INTERVAL_MINUTES` (default 15).
 | `npm run dev:server` / `npm run dev:web` | Individual processes |
 | `npm run build` | Compile server + build web |
 | `npm run typecheck` | TypeScript check for both workspaces |
-| `npm run test` | Run the 160 backend tests |
+| `npm run test` | Run the 189 backend tests |
+| `npm run backup` | Consistent copy of the database into `backups/` (keeps 3) |
 | `npm run smoke -w server` | 37 end-to-end checks against the running server |
 | `npm run security -w server` | 60 security checks (auth, injection, roles, switches) |
 | `npm run verify:transport -w server` | Static read-only guarantee verification |
@@ -92,12 +93,14 @@ full sync every `SYNC_INTERVAL_MINUTES` (default 15).
 One **super admin** is created on first launch from `.env`:
 `admin@currentrms.local` / `<the password set in .env>` — **change this password**.
 
-Everyone else signs in with Microsoft or Google. New accounts start as
-`pending` and see an "awaiting approval" message. The super admin opens
-**Admin**, approves them and assigns:
+Everyone else gets a local account created in **Admin**, or signs in with
+Clerk / Microsoft / Google (new accounts start as `pending` until approved).
+Access is:
 
-- **Viewer** — read-only, restricted data scope
-- **Admin** — can create and run monitoring rules
+- **Super Admin** — the owner only; everything.
+- **Viewer** — read-only default.
+- **Custom roles** — created by the super admin: values, quotations, product
+  groups (department isolation), manage rules, and the **Sales module**.
 
 Super-admin switches on the Admin page:
 
@@ -145,6 +148,13 @@ certificate.
 
 Add the HTTPS address to Clerk's **allowed origins** as well:
 `https://192.168.10.8:5173`.
+
+## Running it on the office server
+
+- **Ubuntu server:** [docs/DEPLOY-UBUNTU.md](docs/DEPLOY-UBUNTU.md) — systemd service under a
+  locked-down user, nightly backup timer, HTTPS-only on 4443.
+- **Windows server:** [docs/DEPLOY-OFFICE-SERVER.md](docs/DEPLOY-OFFICE-SERVER.md).
+- **Security** (API key, data, access, how to verify): [docs/SECURITY.md](docs/SECURITY.md).
 
 ## Clerk sign-in (optional)
 

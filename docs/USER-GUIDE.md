@@ -22,6 +22,14 @@ or the simpler built-app URL:
 http://localhost:4000
 ```
 
+### From the office server (once it is live)
+
+```
+https://<server-address>:4443/local-login
+```
+
+Your administrator gives you the address. See `docs/DEPLOY-OFFICE-SERVER.md`.
+
 ### On another PC on the same Wi-Fi / LAN
 
 ```
@@ -65,13 +73,16 @@ can see any data.
 
 ## 3. Screen tour
 
-The left sidebar has 11 sections, each with an icon:
+The left sidebar has up to 12 sections, each with an icon. Click **«** at the
+bottom to collapse it to icons only; hovering an icon then shows its name and
+what it is for. Press **?** for keyboard shortcuts.
 
 | Section | What it's for |
 |---|---|
-| **Dashboard** | Overview of jobs, charts and what's coming up |
+| **Dashboard** | Overview of jobs, the work order schedule and what's coming up |
+| **Sales** | Sales figures and reports — only if your role allows it |
 | **Opportunities** | All jobs/quotes in your permitted scope |
-| **Work Orders** | Opportunities in Order state, with their status |
+| **Work Orders** | Opportunities in Order state |
 | **Upcoming Jobs** | Jobs by date window |
 | **Product Monitoring** | Full product catalogue with usage data |
 | **Product Groups** | Department-level product groupings |
@@ -89,9 +100,28 @@ The left sidebar has 11 sections, each with an icon:
   **This year**. Other options: All time, Today, Next 7 days, Next 30 days,
   This week, Custom range (two date boxes).
 - The cards, charts and "Coming up next" list all change with the selector.
-- **Opportunities by state** and **by status** show where work stands;
-  **Jobs by month** shows scheduling shape.
+- **Value by currency** (if you may see values) splits Work orders and
+  Quotations per currency; otherwise **Opportunities by state** shows there.
+  **Jobs by month** and **Jobs by delivery country** show scheduling shape.
+- **Work order schedule** — a timeline (Week / Month / Quarter / Year) of every
+  work order from start to end, split into Setup, Show and De-rig where those
+  dates exist. Search, group by country or owner, click a bar for details.
+- **Sales snapshot** (if your role has the Sales module) — headline figures
+  with a link to the Sales page.
 - Click **All upcoming** or **View all** to jump to the detailed tables.
+
+> Opportunity *status* (Open, Provisional, …) isn't kept up to date in Current
+> RMS, so the app doesn't use it. Everything is split by **state** instead.
+
+### Sales
+
+Only for the super admin and roles with **Sales module** (which also need
+values). Choose a period, whether to count by job **start date** or **created
+date**, a currency (currencies are never added together), and optional stage,
+salesperson and country filters. You get headline figures, sales by month,
+by salesperson, by product group, order sizes, by country, top customers and
+the matching jobs (with **Export CSV**). Product-group figures come from line
+items, so they are partial until line items are fully synced.
 
 A blue note appears if the data hasn't been synced yet — the super admin can
 click **Sync now**.
@@ -255,10 +285,10 @@ Shows connection status, subdomain, timezone, the data window, the last
 successful sync, your role and local record counts. The super admin can run a
 manual sync here.
 
-The sync window is currently the last **12 months** (`LOOKBACK_MONTHS=12`,
-configurable in `.env`) plus future jobs, in **Quotation or Order** state.
-Enquiries and Drafts are excluded at the API — they are not committed work and
-would inflate counts and value figures. Older history is removed locally.
+Routine syncs run every 15 minutes and fetch only what changed since the last
+run (a full sweep runs once a day). History goes back **10 years**
+(`HISTORY_MONTHS`), in **Quotation or Order** state only — Enquiries and
+Drafts are not committed work.
 
 ---
 
@@ -271,10 +301,11 @@ and click **Approve**, or click **Decline**.
 
 Roles:
 
-- **Viewer** — read-only, restricted to Work Orders (unless quotations are
-  enabled).
-- **Admin** — can create/edit/run monitoring rules.
-- **Super Admin** — everything, including user management and global switches.
+- **Super Admin** — the owner; everything, including users and switches.
+- **Viewer** — read-only default.
+- **Custom roles** — you create them under **Custom roles**: see values, see
+  quotations, limit to product groups (departments), manage rules, and the
+  **Sales module** (needs values). Each role row shows chips for what it allows.
 
 ### Adding local accounts
 
@@ -295,6 +326,7 @@ user and point them at `/local-login`.
 
 | Symptom | What to do |
 |---|---|
+| **"The app's server isn't running (or is restarting)"** | Wait a few seconds and try again. If it persists, the administrator should check the server (scheduled task "CurrentRMS Ops", `logs\server.log`). |
 | **"Failed to fetch"** | Make sure the address uses the correct host, and that both servers are running. Ask the administrator to check the backend on port 4000. |
 | **"Not secure" / certificate warning** | Open the **https://** address and accept the warning once, or run `trust-cert.cmd` as Administrator on that PC. |
 | **Clerk modal keeps reopening / stuck on "Welcome back"** | Use `https://192.168.10.8:5173/local-login?reset=1` instead. |
@@ -329,3 +361,5 @@ an event at 21:00 UTC on 15 July is correctly treated as 16 July in Dubai.
 | See missing stock notes | Monitoring Rules → results → By title group / Text items |
 | Approve a colleague | Admin → Awaiting approval |
 | Refresh data | Settings → Run sync |
+| See sales figures | Sales (if your role allows) |
+| Jump to a page | `g` then a letter, e.g. `g d` Dashboard, `g c` Sales; `?` lists all |

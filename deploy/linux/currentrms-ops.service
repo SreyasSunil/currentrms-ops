@@ -1,0 +1,35 @@
+[Unit]
+Description=Current RMS Ops dashboard (read-only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@USER@
+Group=@USER@
+WorkingDirectory=@ROOT@
+Environment=NODE_ENV=production
+ExecStart=@NODE@ --disable-warning=ExperimentalWarning @ROOT@/server/dist/index.js
+Restart=always
+RestartSec=5
+# Logs go to the journal: journalctl -u currentrms-ops -f
+
+# Sandboxing: the app can write only to its data, logs and backups folders.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=@ROOT@/data @ROOT@/logs @ROOT@/backups
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+LockPersonality=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

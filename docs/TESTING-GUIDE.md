@@ -3,7 +3,7 @@
 ## 1. Automated tests (already run)
 
 ```powershell
-npm run test        # 160 unit tests — domain logic, conditions, HTTP transport
+npm run test        # 189 unit tests — domain logic, conditions, HTTP transport, sync, sales
 npm run smoke -w server  # 34 end-to-end checks against the running server
 npm run typecheck
 npm run build
@@ -108,6 +108,22 @@ note anything unexpected.
 Record any scenario that does not match expectations.
 
 ---
+
+### H. Sales module
+
+1. As super admin, open **Sales**: change period, basis (start / created),
+   currency; KPIs, charts and the jobs table agree.
+2. Give a custom role **Sales module** with values on: its users see Sales in
+   the menu and the dashboard snapshot.
+3. Turn values off for that role: Sales disappears and `/api/sales/summary`
+   returns 403.
+4. A role without Sales module never sees the menu item or the snapshot.
+
+### I. Look and feel
+
+1. The splash shows once on load and never covers the sign-in form.
+2. Collapse the sidebar (`[`): hovering icons shows tooltips.
+3. `?` lists shortcuts; `g d`, `g c` etc. switch pages.
 
 ## 3. Security testing (next phase)
 

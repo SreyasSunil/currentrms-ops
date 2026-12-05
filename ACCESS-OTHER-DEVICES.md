@@ -1,5 +1,9 @@
 # Opening the dashboard from another PC
 
+> For the permanent office setup use the server instead:
+> [docs/DEPLOY-OFFICE-SERVER.md](docs/DEPLOY-OFFICE-SERVER.md). This page is
+> about reaching the development PC directly.
+
 ## Important: use local accounts on other devices
 
 The Clerk application is a **development instance**. Clerk dev instances are
@@ -12,7 +16,7 @@ So on other PCs, sign in with a **local account** instead:
 
 1. On this PC, open the dashboard and go to **Admin**.
 2. Under **Add a local sign-in**, enter the person's email, name, a password
-   (8+ characters) and role (**Viewer** or **Admin**), then click **Create account**.
+   (8+ characters) and role (**Viewer** or a custom role), then click **Create account**.
 3. Give them this address:
    ```
    https://192.168.10.8:5173

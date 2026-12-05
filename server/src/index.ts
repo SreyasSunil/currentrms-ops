@@ -29,7 +29,21 @@ normalizeStoredRoles();
 seedDefaultRules();
 
 const app = express();
-app.use(cors());
+app.disable("x-powered-by");
+// Basic hardening headers (no extra dependency). No CSP: Clerk loads its own
+// scripts and frames, and a wrong policy would silently break sign-in.
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  if (req.secure) res.setHeader("Strict-Transport-Security", "max-age=15552000");
+  if (req.path.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
+  next();
+});
+// The web app is served from the same origin (built app, or the Vite proxy in
+// development), so cross-origin access is off unless explicitly allowed.
+if (config.corsOrigins.length) app.use(cors({ origin: config.corsOrigins }));
 app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req, res) => res.json({ ok: true, service: "currentrms-ops" }));
@@ -62,8 +76,10 @@ if (fs.existsSync(webDist)) {
   });
 }
 
-const server = app.listen(config.port, () => {
-  console.log(`[api] listening on http://localhost:${config.port}`);
+// HTTP_HOST=127.0.0.1 keeps plain HTTP on the server itself (health checks,
+// backups), so passwords only ever cross the network over HTTPS.
+const server = app.listen(config.port, config.httpHost, () => {
+  console.log(`[api] listening on http://${config.httpHost === "0.0.0.0" ? "localhost" : config.httpHost}:${config.port}`);
   console.log(`[api] health: http://localhost:${config.port}/health`);
   console.log(`[db]  ${config.databasePath}`);
   // After the port is open, so start-up isn't delayed.

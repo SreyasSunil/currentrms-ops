@@ -1,0 +1,15 @@
+[Unit]
+Description=Current RMS Ops database backup
+
+[Service]
+Type=oneshot
+User=@USER@
+Group=@USER@
+WorkingDirectory=@ROOT@
+ExecStart=@NODE@ --disable-warning=ExperimentalWarning @ROOT@/server/dist/cli/backup.js
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=@ROOT@/data @ROOT@/backups
+UMask=0077

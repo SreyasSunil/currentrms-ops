@@ -5,8 +5,9 @@
 > agent model can pick up the work, understand the architecture, and continue
 > without re-deriving context.
 >
-> Last updated: **2026-12-01 (evening)**. Section 11 lists everything changed
-> in the latest session; sections 4–9 already reflect it.
+> Last updated: **2026-12-05**. Section 12 lists everything changed since
+> 2026-12-02 (incremental sync, look and feel, Sales module, office-server
+> deployment kit); sections 4–9 already reflect it.
 
 ---
 
@@ -89,7 +90,8 @@
 - Covering indexes on `opportunity_items` (`idx_items_type_cover`,
   `idx_items_product_cover`, `idx_items_rules_cover`): department filter 1.9 s
   → 60 ms, product usage 2.6 s → ~100 ms, rule data 3.7 s → 2.3 s, startup
-  cache warm-up 15 s → ~1 s. The DB file is ~2 GB, mostly `raw` payloads.
+  cache warm-up 15 s → ~1 s; `idx_items_sales_cover` was added for the Sales
+  module's product-group values. The DB file is ~3.4 GB, mostly `raw` payloads.
 
 ### 4.2 Data display / dates
 - Stored as raw UTC ISO strings; displayed as **DD/MM/YYYY HH:MM** in the
@@ -133,7 +135,9 @@
     creation, approval, role change). It still exists in the `Role` type and
     `BUILTIN_PERMISSIONS` for backward compatibility; no user currently has it.
 - Permission shape (`RolePermissions`): `valueVisibility`, `quotationVisibility`,
-  `productGroupIds: number[] | null` (null = all), `manageRules`.
+  `productGroupIds: number[] | null` (null = all), `manageRules`,
+  `salesAccess` (Sales module, §4.9; only effective together with
+  `valueVisibility`).
 - **New custom roles default to `valueVisibility: false` and
   `quotationVisibility: false`** (`DEFAULT_ROLE_PERMS` in `AdminPage.tsx`).
   Previously the form defaulted both to `true`, which silently granted values.
@@ -161,7 +165,7 @@
 - Text / ungrouped line items remain visible.
 
 ### 4.6 Frontend
-- Pages/nav: Dashboard, Opportunities, Work Orders, Upcoming Jobs, Product
+- Pages/nav: Dashboard, **Sales** (only when `canSeeSales`, §4.9), Opportunities, Work Orders, Upcoming Jobs, Product
   Monitoring, Product Groups, Monitoring Rules, Notifications (red **unread
   badge**), Synchronization Logs, Settings, Admin (super admin only).
 - `web/src/DataTable.tsx`: unified table (sort, per-tableId persistence, column
@@ -240,6 +244,79 @@
 - When the period contains today it opens scrolled to jobs starting from the
   last 24 h.
 
+### 4.9 Sales module (2026-12-04)
+- **Access:** `canSeeSales(user)` = super admin, or a role with both
+  `salesAccess` and `valueVisibility` (sales without values is meaningless).
+  Enforced server-side by `requireSales` (`auth/index.ts`); the web uses
+  `canSeeSales` from `web/src/api.ts` to show the nav item and dashboard
+  snapshot. The Admin role form has a "Sales module" checkbox, disabled unless
+  values are allowed, and a Sales chip on the role row.
+- **API:** `server/src/api/sales.ts` → `GET /api/sales/summary`. Params:
+  `scope` (this_year, last_year, last_12_months, this_quarter, this_month,
+  last_month, all, custom + `from`/`to`), `basis` (`start` = job start date,
+  `created` = Current RMS created date), `currency` (default: the currency with
+  the largest total; currencies are never summed together), `stage`, `owner`,
+  `country`. Returns `kpis`, `byMonth` (gaps filled), `byOwner`,
+  `byCustomer` (top 25), `byCountry`, `byGroup` (from the cached
+  `groupValues()`, line-item based, so partial while item coverage < 100%),
+  `orderBands`, `itemsCoverage`. Visibility (`visibilityFor`) applies.
+- `/api/opportunities` gained `currency` and `dateField`
+  (`crm_created_at` | `starts_at`) so the Sales jobs table matches the summary.
+- **Web:** `web/src/SalesPage.tsx` + `sales.css` — filters, six KPI tiles,
+  month chart (ComposedChart), salespeople, product groups, order-size bands,
+  country donut, top customers, and a jobs table (CSV export, detail drawer).
+  `SalesSnapshot` is the compact dashboard card. Both react to the
+  `values:changed` event and show a "values hidden" notice instead of numbers.
+- Tests: `server/src/api/sales.test.ts` (periods and access rules).
+
+### 4.10 Look and feel (2026-12-04)
+- Files under `web/src/experience/`: `Splash.tsx` + `bootSignal.ts`
+  (`markAppReady` / `onAppReady`; the signal is remembered so a late listener
+  still sees it; removal timers kept in refs), `Shortcuts.tsx`, toasts
+  (top right), `Welcome.tsx` (first-visit card with tips), back-to-top button,
+  `CountUp` for KPI numbers.
+- Animated gradient background, glass panels, animated cards, page
+  transitions; all respect `prefers-reduced-motion`.
+- Collapsible sidebar (state persisted); when collapsed, a fixed-position
+  floating tooltip (`useNavTooltip`) shows the page name and a short help line
+  (`NAV_HELP` in `App.tsx`). CSS tooltips were dropped because the scrolling
+  menu clipped them. The top bar is sticky.
+- Keyboard shortcuts: `g` then a letter goes to a page (d Dashboard, c Sales,
+  o Opportunities, w Work Orders, u Upcoming, p Products, g Product Groups,
+  r Rules, n Notifications, l Logs, s Settings, a Admin); `/` search, `[`
+  sidebar, `t` theme, `v` values, `?` help, Esc closes.
+
+### 4.11 Office server deployment (2026-12-04, not yet run on the server)
+- Production mode = one Node process (`node server/dist/index.js`) serving
+  the API and the built web app; HTTPS on 4443, HTTP on 4000.
+- `deploy/install-server.ps1` (Administrator): checks Node ≥ 22.5 and
+  `.env`, `npm ci`, `npm run build`, generates a certificate for the server's
+  IP and computer name (`-ExtraNames` for DNS names, `-KeepCertificate` to
+  reuse), adds firewall rule "CurrentRMS Ops (web)" (TCP 4443 + 4000,
+  LocalSubnet only), registers scheduled tasks "CurrentRMS Ops" (at startup,
+  SYSTEM, logs to `logs/server.log`) and "CurrentRMS Ops Backup" (daily 02:00),
+  then health-checks.
+- `deploy/update-server.ps1`: stop → backup → `git pull --ff-only` →
+  `npm ci` → build → start. `deploy/uninstall-server.ps1` removes the tasks
+  and firewall rule, keeps files and data.
+- `npm run backup` (`server/src/cli/backup.ts`): `VACUUM INTO` a consistent
+  copy in `backups/` (`BACKUP_DIR`), keeps the `BACKUP_KEEP` (3) newest.
+- `trust-cert.cmd` uses `cert.pem` beside it or `data\cert.pem`.
+- The Vite dev proxy answers **503 JSON** "The app's server isn't running…"
+  when the API is down (previously a bare HTTP 500 that looked like a sign-in
+  fault).
+- The sign-in page's secure link maps :4000 → :4443 (`secureUrl()` in `Login.tsx`).
+- **Ubuntu (the actual office server, 2026-12-05):** `deploy/linux/install.sh`,
+  `update.sh`, `uninstall.sh`, systemd units `currentrms-ops.service`
+  (sandboxed, user `crmops`) and `currentrms-ops-backup.{service,timer}`;
+  guide `docs/DEPLOY-UBUNTU.md`. `.gitattributes` forces LF for these files.
+- **Hardening (2026-12-05):** security headers in `index.ts` (nosniff,
+  X-Frame-Options DENY, Referrer-Policy, HSTS on HTTPS, `no-store` on /api);
+  CORS off unless `CORS_ORIGINS` is set; `HTTP_HOST` (installer sets
+  127.0.0.1) keeps plain HTTP local. Security model and checks: `docs/SECURITY.md`.
+- Guide (Windows): `docs/DEPLOY-OFFICE-SERVER.md`. Only one copy may sync against
+  Current RMS — stop the dev PC once the server is live.
+
 ## 5. API endpoint inventory (server/src/api/routes.ts, auth in authRoutes.ts)
 
 Public/health: `GET /health`.
@@ -259,7 +336,8 @@ message; “Super Admin” / “Viewer” are reserved → 400),
 Data: `GET /api/meta` (+ `itemsCoverage`), `GET /api/settings`, `GET /api/filters`
 (no `statuses` any more), `POST /api/sync`, `POST /api/sync/backfill`,
 `GET /api/sync/status`, `GET /api/sync/runs`, `GET /api/errors`,
-`GET /api/dashboard`, `GET /api/opportunities` (`sort=upcoming`, `group=<id>`),
+`GET /api/dashboard`, `GET /api/opportunities` (`sort=upcoming`, `group=<id>`,
+`currency`, `dateField`), **`GET /api/sales/summary`** (`requireSales`, §4.9),
 `GET /api/opportunities/:id` (explicit columns, no `raw`),
 `GET /api/gantt` (work-order schedule window, §4.8),
 `GET /api/work-orders`, `GET /api/upcoming` (state only, no status exclusion),
@@ -278,12 +356,15 @@ Data: `GET /api/meta` (+ `itemsCoverage`), `GET /api/settings`, `GET /api/filter
 `users`, `sessions`, `opportunities`, `opportunity_items`, `products`,
 `product_groups`, `members`, `projects`, `activities`, `monitoring_rules`,
 `rule_matches`, `notifications`, `sync_runs`, `api_errors`, `app_settings`,
-`product_usage`, `custom_roles`. No schema changes in the latest session.
+`product_usage`, `custom_roles`. Sync cursors live in `app_settings`
+(`sync_cursor_<entity>`, `sync_full_<entity>`). Indexes added 2026-12-04:
+`idx_items_type_cover`, `idx_items_product_cover`, `idx_items_rules_cover`,
+`idx_items_sales_cover`. Custom-role permissions JSON gained `salesAccess`.
 
 ## 7. Testing & verification commands
 
 - `npm run typecheck` (server + web), `npm run build`, `npm test -w server`
-  (**172** unit tests green).
+  (**189** unit tests green). `npm run backup` writes a DB backup.
 - UI/UX, security, transport, smoke scripts live in `server/src/cli/`
   (`npm run smoke|security|uitest|verify:transport -w server`).
 - Dev servers: API `http://localhost:4000` (also serves the **built** web app —
@@ -315,6 +396,13 @@ Data: `GET /api/meta` (+ `itemsCoverage`), `GET /api/settings`, `GET /api/filter
 
 ## 9. Known issues / pending
 
+- **Office server not live yet.** The deployment kit (§4.11) is committed but
+  hasn't been run on the server. Steps: clone, copy `.env` + `data/` (stop
+  the dev app first), run `deploy\install-server.ps1`.
+- **LAN access to the dev PC — on hold** at the owner's request. Colleagues
+  time out on `192.168.10.8`; firewall rules are correct. Prime suspect: the
+  **Urban VPN** service on this PC (not stopped — needs the owner's OK). Also
+  check that colleagues' IPs are in the same subnet.
 - **Rule alerts outside the app (P1 #6) not built** — waiting on the owner's
   choice: email (needs SMTP settings in `.env`) or Microsoft Teams (needs an
   incoming-webhook URL).
@@ -379,7 +467,21 @@ Product changes (from a PM review of every page):
   sidebar role label; product page wording no longer promises stock data.
 - Roles simplified to Super Admin (owner) + Viewer + custom roles (§4.4).
 
-## 12. Recommended next steps
+## 12. Changes 2026-12-02 → 2026-12-05
+
+- **Work order schedule (Gantt)** on the Dashboard (§4.8) and fast loading for
+  restricted users (§4.7) — `23d303c`.
+- **Table fixes** — Rows 25/50/100/Full limiters and paging now drive the
+  request URL; sort fields map to real columns; rule controls gated by
+  `manageRules` — `5985bec`.
+- **Incremental sync**, backfill-loop fix, rule-match wipe fix, covering
+  indexes (§4.1) — `71ffdd2`.
+- **Look and feel** (§4.10) — `3e2cf6e`; the splash covering sign-in on other
+  devices and the wrong secure sign-in link fixed — `bfacb7c`.
+- **Sales module** (§4.9) — `9f61d94`.
+- **Office server deployment kit** and the proxy 503 message (§4.11) — `f791b6e`.
+
+## 13. Recommended next steps
 
 1. Owner decision on rule-alert delivery (email vs Teams), then build the digest.
 2. Verify the Clerk sign-out fix with a real Clerk account.
@@ -390,5 +492,8 @@ Product changes (from a PM review of every page):
 6. Remaining review items: stale-quotation report, stock / shortage monitoring
    (needs stock-level sync), shareable URLs per page, phone navigation,
    calendar/timeline view of upcoming jobs.
-7. Commit the work — nothing since `d460675` is committed yet (`.claude/` holds
-   the local preview config; decide whether it belongs in the repo).
+7. Deploy to the office server (§4.11), then stop the dev PC's sync.
+8. Resume LAN troubleshooting only if the owner asks (Urban VPN first).
+9. Merged local branches can be deleted (dashboard-p0-p1-fixes,
+   work-order-schedule, table-paging-sorting-fixes, incremental-sync,
+   look-and-feel, splash-signin-fixes, sales-module, office-server-deploy).

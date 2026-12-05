@@ -66,6 +66,7 @@ server/src/
   api/
     routes.ts            all dashboard/opportunity/rule/sync/settings endpoints
     authRoutes.ts        login, OAuth callbacks, admin user CRUD, global switches
+    sales.ts             GET /api/sales/summary (Sales module)
   auth/index.ts          password hashing, sessions, Clerk verification, roles, scoping, price masking
   crm/
     http.ts              GET-only transport, semaphore, rolling limiter, retry/backoff
@@ -87,7 +88,9 @@ server/src/
   sync/
     engine.ts            sync order, window, incremental item sync, scheduler, prune
     repository.ts        payload → row transforms, product-group resolution
-  cli/                   cert generation, migrate, one-off sync
+  cli/                   cert generation, migrate, one-off sync, backup (VACUUM INTO)
+
+deploy/                  install / update / uninstall scripts for the office server
 
 web/src/
   main.tsx               mounts App or ClerkGate (or Clerk-free /local-login)
@@ -97,6 +100,10 @@ web/src/
   ClerkErrorBoundary.tsx readable failure card if Clerk cannot initialise
   AdminPage.tsx          approvals, roles, local account creation, global switches
   RulesPage.tsx          templates, friendly builder, results drill-down
+  SalesPage.tsx          Sales page + SalesSnapshot dashboard card (sales.css)
+  Gantt.tsx              work order schedule on the Dashboard (gantt.css)
+  OpportunityDetail.tsx  shared opportunity drawer
+  experience/            splash + boot signal, shortcuts, toasts, welcome, back-to-top
   DataTable.tsx          per-user column visibility + click-to-sort
   types.ts               shared row types, date/money formatters
   api.ts                 fetch wrapper with bearer token
@@ -178,6 +185,10 @@ sync via `opportunity_items.product_id → products.product_group_id`.
 Order: product_groups → members → products → projects → opportunities →
 opportunity_items → activities.
 
+> Current behaviour (incremental sync with `updated_at_gteq` cursors, daily
+> full sweep, 10-year history backfill) is described in
+> `docs/AGENT-HANDOFF.md` §4.1; parts of the text below predate it.
+
 Before each run `prepareLocalData()`:
 
 1. Deletes opportunities (and their items) older than the window.
@@ -223,7 +234,12 @@ never see non-Order opportunities. Ready-made templates are seeded once via
 - One super admin is bootstrapped from env with a scrypt password hash.
 - Sessions are random tokens stored in `sessions` (7-day expiry).
 - Microsoft/Google OAuth users are created as `pending`; the super admin
-  approves them and assigns `admin` or `viewer`.
+  approves them as Viewer or a custom role. The built-in `admin` role is no
+  longer assignable.
+- Custom-role permissions: `valueVisibility`, `quotationVisibility`,
+  `productGroupIds`, `manageRules`, `salesAccess`. `canSeeSales` /
+  `requireSales` gate the Sales module (super admin, or `salesAccess` +
+  `valueVisibility`).
 - Clerk is optional: `verifyToken` validates the Clerk JWT and maps the identity
   onto a local user. **Approval and roles remain local**, so no Clerk webhook or
   public tunnel is needed.
@@ -247,7 +263,8 @@ never see non-Order opportunities. Ready-made templates are seeded once via
 | Sync | `POST /api/sync` (supports `?maxPages`, `?entities=`), `GET /sync/runs`, `GET /errors` |
 | Data | `GET /dashboard`, `/opportunities`, `/opportunities/:id`, `/work-orders`, `/upcoming`, `/products`, `/product-groups` |
 | Rules | `GET/POST /rules`, `/rules/:id` GET/PUT/DELETE, `POST /rules/:id/evaluate`, `POST /rules/evaluate-all`, `/rules/:id/matches`, `/rules/:id/matches/detail`, `/rules/:id/preview` |
-| Notifications | `GET /notifications`, `POST /notifications/:id/read`, `/read-all`, DELETE |
+| Notifications | `GET /notifications`, `/notifications/unread-count`, `POST /notifications/:id/read`, `/read-all`, DELETE |
+| Schedule / Sales | `GET /gantt`, `GET /sales/summary` |
 
 `/api/filters` returns distinct stages, statuses, countries and owners for the
 filter bars on Opportunities / Work Orders. `/api/products/:id/jobs` lists the
@@ -313,11 +330,13 @@ One component powers every table. It owns:
 
 ### 5.5 Pages
 
-- **Dashboard** — timeframe selector (default `this_year`), KPI cards, bar/pie
-  charts by state/status, monthly bars, and a compact upcoming table.
-- **Opportunities / Work Orders / Upcoming** — search, common opportunity
-  columns, status dots (R/A/G/Grey), venue/country/setup-date/owner columns,
-  currency derived per row.
+- **Dashboard** — timeframe selector (default `this_year`), KPI cards, value
+  by currency, work order schedule (Gantt), Sales snapshot, charts by state,
+  month and country, and a compact upcoming table. Status is not used anywhere.
+- **Sales** — see `docs/AGENT-HANDOFF.md` §4.9.
+- **Opportunities / Work Orders / Upcoming** — search, filters, common
+  opportunity columns, venue/country/setup-date/owner columns, currency
+  derived per row, CSV export, click a row for the detail drawer.
 - **Product Monitoring** — full product grid with usage counts (`times_used`,
   `recent_jobs`, `last_used_at`) plus optional detail columns and a column
   picker.
@@ -378,7 +397,8 @@ sync/engine ── transforms ──► SQLite (opportunities, items, products, 
 npm install                       # one time
 npm run dev                       # server + web together
 npm run typecheck                 # both workspaces
-npm run test                      # 160 backend tests
+npm run test                      # 189 backend tests
+npm run backup                    # database backup into backups/
 npm run build                     # compile server, bundle web
 npm run db:migrate                # apply schema
 npm run cert:generate             # regenerate local TLS certificate
@@ -421,8 +441,14 @@ Current RMS.
   `App.tsx` (mark `optional: true` to hide by default).
 - **New chart** — extend the `charts` block of `/api/dashboard` and add a
   Recharts component in `DashboardPage`.
-- **New role permission** — extend `requireManager`/`requireSuperAdmin` in
-  `auth/index.ts` and the role gates in the frontend.
+- **New role permission** — follow `salesAccess`: add it to
+  `RolePermissions`, `BUILTIN_PERMISSIONS` and `parsePermissions`
+  (`auth/index.ts`), `validatePermissions` (`authRoutes.ts`), a guard like
+  `requireSales`, the Admin role form + chip, and the frontend gate.
+- **Production / office server** — `npm run build` then
+  `node server/dist/index.js` serves API and web together;
+  `deploy/install-server.ps1` sets it up as a boot-time scheduled task with
+  nightly backups (see `docs/DEPLOY-OFFICE-SERVER.md`).
 
 ---
 

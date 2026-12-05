@@ -1,4 +1,6 @@
-# Running Current RMS Ops on the office server
+# Running Current RMS Ops on the office server (Windows)
+
+> Ubuntu server? Use [DEPLOY-UBUNTU.md](DEPLOY-UBUNTU.md). Security: [SECURITY.md](SECURITY.md).
 
 This moves the app from a developer PC to an always-on office server, in
 **production mode**: one Node.js process serves the website and the API,

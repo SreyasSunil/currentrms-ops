@@ -30,6 +30,10 @@ function int(key: string, fallback: number): number {
 export interface Config {
   repoRoot: string;
   port: number;
+  /** Interface for the plain-HTTP listener; 127.0.0.1 = this machine only. */
+  httpHost: string;
+  /** Extra origins allowed to call the API cross-origin (normally none). */
+  corsOrigins: string[];
   databasePath: string;
   crm: {
     subdomain: string;
@@ -76,6 +80,8 @@ const databasePath = path.isAbsolute(databasePathRaw)
 export const config: Config = {
   repoRoot,
   port: int("PORT", 4000),
+  httpHost: str("HTTP_HOST", "0.0.0.0"),
+  corsOrigins: str("CORS_ORIGINS").split(",").map((s) => s.trim()).filter(Boolean),
   databasePath,
   crm: {
     subdomain: str("CURRENT_RMS_SUBDOMAIN"),
