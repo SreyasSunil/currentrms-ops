@@ -25,7 +25,7 @@ http://localhost:4000
 ### From the office server (once it is live)
 
 ```
-https://<server-address>:4443/local-login
+https://<server-address>/local-login
 ```
 
 Your administrator gives you the address. See `docs/DEPLOY-OFFICE-SERVER.md`.
@@ -39,8 +39,8 @@ https://192.168.10.8:5173/local-login
 Use the **local-login** address — it is the sign-in page for network users.
 The first time you open it your browser will show a certificate warning; click
 through it (**Advanced → Proceed**, or **Accept the Risk and Continue** in
-Firefox). Ask your administrator to run `trust-cert.cmd` on the PC if you want
-the warning to stop appearing.
+Firefox). To stop the warning for good, use **Install the office certificate** on
+the sign-in page once on that device (your administrator can help).
 
 If your IP changes, ask the administrator for the new address.
 
@@ -328,7 +328,7 @@ user and point them at `/local-login`.
 |---|---|
 | **"The app's server isn't running (or is restarting)"** | Wait a few seconds and try again. If it persists, the administrator should check the server (scheduled task "CurrentRMS Ops", `logs\server.log`). |
 | **"Failed to fetch"** | Make sure the address uses the correct host, and that both servers are running. Ask the administrator to check the backend on port 4000. |
-| **"Not secure" / certificate warning** | Open the **https://** address and accept the warning once, or run `trust-cert.cmd` as Administrator on that PC. |
+| **"Not secure" / certificate warning** | Open the **https://** address and accept the warning once, or install the office certificate (link on the sign-in page; `trust-cert.cmd` on Windows). |
 | **Clerk modal keeps reopening / stuck on "Welcome back"** | Use `https://192.168.10.8:5173/local-login?reset=1` instead. |
 | **Signed in but no data** | Ask the super admin to run a sync; a first sync can take several minutes. |
 | **Products show "0 times used"** | Line items are only fetched for Work Orders and upcoming jobs. This is expected for catalogue-only products. |

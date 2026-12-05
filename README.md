@@ -1,5 +1,7 @@
 # Current RMS Monitoring & Operations Dashboard
 
+*Designed and built by Sreyas — **SR_***
+
 A **read-only** monitoring dashboard for Current RMS. It pulls opportunity,
 product and scheduling data from the Current RMS REST API into a local SQLite
 database, then presents dashboards, filters, monitoring rules and alerts.
@@ -152,7 +154,7 @@ Add the HTTPS address to Clerk's **allowed origins** as well:
 ## Running it on the office server
 
 - **Ubuntu server:** [docs/DEPLOY-UBUNTU.md](docs/DEPLOY-UBUNTU.md) — systemd service under a
-  locked-down user, nightly backup timer, HTTPS-only on 4443.
+  locked-down user, nightly backup timer, HTTPS-only on 443 (no port in the address), office CA certificate.
 - **Windows server:** [docs/DEPLOY-OFFICE-SERVER.md](docs/DEPLOY-OFFICE-SERVER.md).
 - **Security** (API key, data, access, how to verify): [docs/SECURITY.md](docs/SECURITY.md).
 

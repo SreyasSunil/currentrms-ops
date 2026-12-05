@@ -9,7 +9,7 @@
 #   3. installs dependencies and builds (as crmops)
 #   4. creates an HTTPS certificate for this server's IP and hostname
 #   5. installs systemd units: the app, and a nightly backup timer (02:00)
-#   6. opens HTTPS (4443) to the local network in ufw, if ufw is active
+#   6. opens HTTPS (443) to the local network in ufw, if ufw is active
 #   7. starts the app and checks it answers
 set -euo pipefail
 
@@ -69,7 +69,7 @@ sudo -u "$APP_USER" -H env HOME="$ROOT" npm run build
 
 IP="$(hostname -I | awk '{print $1}')"
 HOST="$(hostname)"
-if [[ $KEEP_CERT -eq 1 && -f data/cert.pem && -f data/key.pem ]]; then
+if [[ $KEEP_CERT -eq 1 && -f data/cert.pem && -f data/key.pem && -f data/office-ca.pem ]]; then
   step "Keeping the existing certificate"
 else
   step "Creating the HTTPS certificate for $IP, $HOST ${EXTRA_NAMES}"
@@ -77,7 +77,8 @@ else
   sudo -u "$APP_USER" -H env HOME="$ROOT" npm run cert:generate -w server -- "$IP" "$HOST" "$HOST.local" $EXTRA_NAMES
 fi
 chmod 600 data/key.pem
-cp data/cert.pem "$ROOT/cert.pem" && chown "$APP_USER:$APP_USER" "$ROOT/cert.pem" && chmod 644 "$ROOT/cert.pem"
+chmod 600 data/office-ca-key.pem
+cp data/office-ca.pem "$ROOT/office-ca.crt" && chown "$APP_USER:$APP_USER" "$ROOT/office-ca.crt" && chmod 644 "$ROOT/office-ca.crt"
 
 step "Production settings in .env"
 setenv() { # setenv KEY VALUE — only if the key is missing or empty
@@ -87,9 +88,9 @@ setenv() { # setenv KEY VALUE — only if the key is missing or empty
   fi
 }
 setenv HTTP_HOST 127.0.0.1
-setenv HTTPS_PORT 4443
-setenv PUBLIC_BASE_URL "https://$IP:4443"
-setenv FRONTEND_BASE_URL "https://$IP:4443"
+setenv HTTPS_PORT 443
+setenv PUBLIC_BASE_URL "https://$IP"
+setenv FRONTEND_BASE_URL "https://$IP"
 setenv CURRENT_RMS_TIME_ZONE Asia/Dubai
 
 step "Installing systemd units"
@@ -102,10 +103,10 @@ systemctl enable $SERVICE
 systemctl restart $SERVICE
 
 if command -v ufw &>/dev/null && ufw status | grep -q "Status: active"; then
-  step "Firewall (ufw): HTTPS 4443 from the local network only"
+  step "Firewall (ufw): HTTPS 443 from the local network only"
   SUBNET="$(ip -o -f inet addr show | awk -v ip="$IP" '$4 ~ "^"ip"/" {print $4}' | head -1)"
   NET="$(python3 -c "import ipaddress,sys;print(ipaddress.ip_interface(sys.argv[1]).network)" "$SUBNET" 2>/dev/null || echo "")"
-  if [[ -n "$NET" ]]; then ufw allow from "$NET" to any port 4443 proto tcp comment "CurrentRMS Ops"; else ufw allow 4443/tcp comment "CurrentRMS Ops"; fi
+  if [[ -n "$NET" ]]; then ufw allow from "$NET" to any port 443 proto tcp comment "CurrentRMS Ops"; else ufw allow 443/tcp comment "CurrentRMS Ops"; fi
 else
   echo "ufw is not active — see docs/DEPLOY-UBUNTU.md (Security) to turn it on."
 fi
@@ -114,9 +115,9 @@ step "Starting and checking"
 for _ in $(seq 1 40); do
   sleep 3
   if curl -fsS http://127.0.0.1:4000/health >/dev/null 2>&1; then
-    printf '\n\033[32mRunning.\033[0m Share this address:\n  https://%s:4443/local-login\n\n' "$IP"
+    printf '\n\033[32mRunning.\033[0m Share this address:\n  https://%s/local-login\n\n' "$IP"
     echo "Logs:    journalctl -u $SERVICE -f"
-    echo "Cert for office PCs: $ROOT/cert.pem (see the guide)"
+    echo "Office CA for PCs/phones: https://$IP/office-ca.crt (install once as a trusted root)"
     exit 0
   fi
 done

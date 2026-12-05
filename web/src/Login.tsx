@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { SignInButton } from "@clerk/react";
 import { api, post, setToken, type AuthUser } from "./api";
 import { Busy } from "./Skeleton";
+import { SrCredit } from "./brand";
 
 interface Providers { password: boolean; microsoft: boolean; google: boolean; clerk: boolean }
 
@@ -91,6 +92,10 @@ export default function Login({
             <a href={secureUrl()}>{secureUrl()}</a> and accept the local certificate once.
           </p>
         )}
+        <p className="muted cert-hint">
+          Browser says "not secure"? <a href="/api/office-ca.crt" download>Install the office certificate</a> once
+          on this device (ask your administrator how).
+        </p>
 
         {clerkEnabled ? (
           <div className="clerk-signin">
@@ -127,7 +132,7 @@ export default function Login({
         )}
 
         {message && <p className="login-message">{message}</p>}
-        <p className="login-foot">Read-only dashboard · your data stays local</p>
+        <p className="login-foot">Read-only dashboard · your data stays local · <SrCredit prefix="by" /></p>
       </div>
     </div>
   );

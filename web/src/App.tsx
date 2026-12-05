@@ -18,6 +18,7 @@ import { ItemsCoverageNote, GlobalItemsCoverageNote } from "./CoverageNote";
 import OpportunityDrawer from "./OpportunityDetail";
 import WorkOrderGantt from "./Gantt";
 import SalesPage, { SalesSnapshot } from "./SalesPage";
+import { AboutDialog, SrCredit } from "./brand";
 import { Toaster, toast } from "./experience/Toast";
 import BackToTop from "./experience/BackToTop";
 import { useShortcuts, ShortcutsHelp } from "./experience/Shortcuts";
@@ -261,16 +262,17 @@ function DashboardPage({ go, user }: { go: (p: PageName) => void; user?: AuthUse
       {/* Has its own Week/Month/Quarter/Year scale, independent of "Viewing". */}
       {canSeeSales(user) && <SalesSnapshot onOpen={() => go("Sales")} />}
       <WorkOrderGantt user={user} />
+      {/* Users who may see values also get the money view, above the state chart. */}
+      {showValues && <ValueByCurrencyCard values={k.valueByCurrency!} />}
       <div className="grid-2">
-        {/* The state split is already in the KPI tiles; users who may see values get the money view here instead. */}
-        {showValues ? <ValueByCurrencyCard values={k.valueByCurrency!} /> : <Card title="Opportunities by state">
+        <Card title="Opportunities by state">
           {data.charts.byState.length ? (
             <ResponsiveContainer width="100%" height={240}>
               <BarChart data={data.charts.byState}><XAxis dataKey="name" /><YAxis allowDecimals={false} />
                 <Tooltip /><Bar dataKey="count" fill="#2563eb" radius={[4, 4, 0, 0]} /></BarChart>
             </ResponsiveContainer>
           ) : <Empty text="No data to chart" />}
-        </Card>}
+        </Card>
         <Card title="Jobs by delivery country"
           sub={data.charts.byCountry.length ? "Where your jobs are happening" : undefined}>
           {data.charts.byCountry.length ? (
@@ -1070,6 +1072,7 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
   // Job opened from a shared link (#/<page>/job/<id>).
   const [routeJob, setRouteJob] = useState<number | null>(null);
   const [menuOpen, setMenuOpen] = useState(false); // phone menu
+  const [aboutOpen, setAboutOpen] = useState(false); // SR_ about dialog
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     localStorage.getItem("currentrms.theme") === "dark" ? "dark" : "light",
   );
@@ -1281,6 +1284,10 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
             await post("/auth/logout"); setToken(null); setUser(null);
           }}>{collapsed ? "⏻" : "Sign out"}</button>
         </div>
+        <div className="sidebar-brand">
+          <SrCredit onClick={() => setAboutOpen(true)} prefix={collapsed ? "" : "crafted by"} />
+        </div>
+        <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
       </aside>
       <main className="main" id="main-content" tabIndex={-1}>
         <header className="topbar">

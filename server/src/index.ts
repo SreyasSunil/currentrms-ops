@@ -48,6 +48,15 @@ app.use(express.json({ limit: "1mb" }));
 
 app.get("/health", (_req, res) => res.json({ ok: true, service: "currentrms-ops" }));
 
+// The office CA certificate (public, no secrets): devices install it once as a
+// trusted root so the HTTPS warning goes away for good. See docs/SECURITY.md.
+app.get(["/office-ca.crt", "/api/office-ca.crt"], (_req, res) => {
+  const caFile = path.join(path.dirname(config.databasePath), "office-ca.pem");
+  if (!fs.existsSync(caFile)) return res.status(404).type("text").send("No office CA yet: run npm run cert:generate -w server");
+  res.setHeader("Content-Disposition", "attachment; filename=\"currentrms-ops-office-ca.crt\"");
+  res.type("application/x-x509-ca-cert").send(fs.readFileSync(caFile));
+});
+
 app.use(attachUser);
 app.use("/api/auth", createAuthRouter());
 // Everything behind /api requires an approved account.

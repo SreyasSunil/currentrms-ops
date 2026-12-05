@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SrMark } from "../brand";
 
 /**
  * Boot screen: a radar sweeping over "jobs" with a live pulse trace — the app
@@ -60,6 +61,7 @@ export default function Splash({ ready, onDone }: { ready: boolean; onDone: () =
       <div className="splash-title">
         <strong>Current RMS</strong>
         <span>Monitoring &amp; Operations</span>
+        <small className="splash-by">by <SrMark /></small>
       </div>
       <p className="splash-line" key={line}>{LINES[line]}</p>
       <div className="splash-bar"><span /></div>

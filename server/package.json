@@ -1,6 +1,7 @@
 {
   "name": "@currentrms-ops/server",
-  "version": "0.1.0",
+  "version": "1.0.0",
+  "author": "Sreyas (SR_)",
   "private": true,
   "type": "module",
   "scripts": {

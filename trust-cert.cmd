@@ -1,28 +1,31 @@
 @echo off
-REM Run this ONCE on each PC that opens the dashboard, so the browser trusts the
-REM office server's certificate (no more "connection is not private" warning).
-REM Must be run as Administrator (right-click -> Run as administrator).
+REM Run this ONCE on each Windows PC so the browser trusts the office server
+REM (no more "connection is not private"). Run as Administrator.
 REM
-REM Put cert.pem (from the server's data folder) next to this file, or run it
-REM from the project folder where it is at data\cert.pem.
-set "CERT=%~dp0cert.pem"
-if not exist "%CERT%" set "CERT=%~dp0data\cert.pem"
+REM It installs the office CA. Get it from https://SERVER-ADDRESS/office-ca.crt
+REM (or the sign-in page link) and put it next to this file, or run this from
+REM the project folder where it is at data\office-ca.pem.
+REM Because it is a CA, later certificate renewals stay trusted.
+set "CERT=%~dp0currentrms-ops-office-ca.crt"
+if not exist "%CERT%" set "CERT=%USERPROFILE%\Downloads\currentrms-ops-office-ca.crt"
+if not exist "%CERT%" set "CERT=%~dp0office-ca.crt"
+if not exist "%CERT%" set "CERT=%~dp0data\office-ca.pem"
 
 if not exist "%CERT%" (
-  echo Certificate not found.
-  echo Copy cert.pem from the server's data folder next to this file and run it again.
+  echo Office CA not found.
+  echo Download https://SERVER-ADDRESS/office-ca.crt next to this file and run it again.
   pause
   exit /b 1
 )
 
-echo Installing the dashboard certificate into Trusted Root...
+echo Installing the Current RMS Ops office CA into Trusted Root...
 certutil -addstore -f Root "%CERT%"
 if errorlevel 1 (
   echo.
   echo FAILED. Right-click this file and choose "Run as administrator".
 ) else (
   echo.
-  echo Done. Restart your browser, then open the dashboard address, e.g.
-  echo   https://SERVER-ADDRESS:4443/local-login
+  echo Done. Restart your browser, then open the dashboard, e.g.
+  echo   https://SERVER-ADDRESS/local-login
 )
 pause

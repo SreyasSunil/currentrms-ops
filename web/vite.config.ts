@@ -14,6 +14,10 @@ const https = fs.existsSync(certPath) && fs.existsSync(keyPath)
 
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __APP_VERSION__: JSON.stringify(JSON.parse(fs.readFileSync(path.resolve(__dirname, "package.json"), "utf8")).version),
+    __BUILD_DATE__: JSON.stringify(new Date().toISOString()),
+  },
   // Shared .env lives at the workspace root.
   envDir: path.resolve(__dirname, ".."),
   server: {

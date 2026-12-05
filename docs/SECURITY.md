@@ -9,7 +9,7 @@ deployment. Written for the office Ubuntu server ([DEPLOY-UBUNTU.md](DEPLOY-UBUN
 ## 1. The picture in one diagram
 
 ```
- Current RMS cloud  ──HTTPS (GET only)──►  Office server (Ubuntu)  ──HTTPS :4443──►  Office PCs (browsers)
+ Current RMS cloud  ──HTTPS (GET only)──►  Office server (Ubuntu)  ──HTTPS :443──►  Office PCs (browsers)
  api.current-rms.com                       /opt/currentrms-ops                        sign-in required
                                            ├─ .env      (API key, admin pw)  600, crmops only
                                            ├─ data/     (SQLite copy)        700, crmops only
@@ -70,10 +70,10 @@ steals `.env` could use it with other software to change data. So:
 
 | Protection | Detail |
 |---|---|
-| HTTPS only on the network | Port 4443 (TLS). With `HTTP_HOST=127.0.0.1`, plain HTTP port 4000 answers only on the server itself, so passwords and data never cross the network unencrypted. |
+| HTTPS only on the network | Port 443 (TLS; the service holds only the CAP_NET_BIND_SERVICE capability, not root). With `HTTP_HOST=127.0.0.1`, plain HTTP port 4000 answers only on the server itself, so passwords and data never cross the network unencrypted. |
 | HSTS | HTTPS responses tell browsers to always use HTTPS for this address. |
-| Certificate | Self-signed, made for the server's IP/hostname. It encrypts just as well as a bought one; the difference is that each PC must **trust it once** (`trust-cert.cmd`). Until trusted, users must click through a warning — teach them to do this **only** for this address. |
-| Firewall | `ufw` allows 4443 only from the office subnet; no router port-forward. |
+| Certificate | Signed by the server's own **office CA** (`data/office-ca.pem`, created once, 10 years). It encrypts just as well as a bought one; each device installs the CA **once** (`/office-ca.crt`, `trust-cert.cmd`) and renewals stay trusted. Keep `data/office-ca-key.pem` secret (mode 600, in backups only) — anyone with it could impersonate sites to devices that trust the CA. The CA is limited to one level (no sub-CAs). |
+| Firewall | `ufw` allows 443 only from the office subnet; no router port-forward. |
 
 ## 5. Who can see what (application security)
 
@@ -102,7 +102,7 @@ steals `.env` could use it with other software to change data. So:
 
 ## 6. Remote access (outside the office)
 
-The app is designed for the office network. **Do not** open port 4443 on the
+The app is designed for the office network. **Do not** open port 443 on the
 router or use dynamic DNS to put it on the internet as it is — it would then
 face password-guessing and scanning from the whole internet.
 
@@ -118,13 +118,13 @@ Do this once after installing, and again after big changes.
 
 ```bash
 cd /opt/currentrms-ops
-# 1. Ports: 4000 only on 127.0.0.1, 4443 on the network
-ss -ltnp | grep -E ':4000|:4443'
+# 1. Ports: 4000 only on 127.0.0.1, 443 on the network
+ss -ltnp | grep -E ':(4000|443) '
 # 2. Secrets and data private to crmops
 sudo ls -l .env; sudo ls -ld data backups
 # 3. Service sandbox (lower exposure = better)
 systemd-analyze security currentrms-ops
-# 4. Firewall: only SSH and 4443-from-office
+# 4. Firewall: only SSH and 443-from-office
 sudo ufw status verbose
 # 5. App never writes to Current RMS (static check of the code)
 sudo -u crmops npm run verify:transport -w server
@@ -140,13 +140,13 @@ sudo -u crmops npm run security -w server
 | Test | Expected |
 |---|---|
 | `http://<server-ip>:4000/health` | does **not** load (HTTP not exposed) |
-| `https://<server-ip>:4443/api/opportunities` (not signed in) | `{"error":"Sign in required."}` |
+| `https://<server-ip>/api/opportunities` (not signed in) | `{"error":"Sign in required."}` |
 | Sign in as a user **without values** → Dashboard, Opportunities | money shows **Hidden**; no Sales page |
 | Sign in as a **department** role (e.g. Audio Incharge) | only that department's jobs and products |
 | Wrong password 6 times for one test account | "Too many failed sign-in attempts" (that email is blocked for up to 15 min) |
 | Sign out, press Back | back at sign-in, no data |
 
-**From outside the office** (phone on mobile data): `https://<office-public-ip>:4443`
+**From outside the office** (phone on mobile data): `https://<office-public-ip>`
 must **not** connect.
 
 **Ongoing:**

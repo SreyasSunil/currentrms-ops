@@ -491,6 +491,27 @@ Product changes (from a PM review of every page):
 - **Sales module** (§4.9) — `9f61d94`.
 - **Office server deployment kit** and the proxy 503 message (§4.11) — `f791b6e`.
 
+- **UX and performance** — `e7bacf8`: drawers portalled to `document.body`
+  with a round close button; hash links (`route.ts`) and "Copy link"; phone
+  layout (`mobile.css`); Gantt full screen (auto-rotate on phones); Next
+  7/30/90 day presets; premium glass (`premium.css`); `SYNC_INTERVAL_MINUTES=0`;
+  dual-stack `HTTP_HOST`; products cached in memory + `idx_products_display`;
+  job detail sends `groups` only (no flat `items`).
+- **v1.0.0** (2026-12-05):
+  - Ubuntu kit serves HTTPS on **443** (unit has `AmbientCapabilities=CAP_NET_BIND_SERVICE`);
+    `update.sh` migrates an existing 4443 install (.env, ufw). Windows kit and dev stay on 4443.
+  - **Office CA**: `cert:generate` creates `data/office-ca.pem` + `office-ca-key.pem`
+    once (10 years) and signs `cert.pem` (leaf + CA chain, 800 days). Devices install
+    the CA once from `/office-ca.crt` (public route, also `/api/office-ca.crt`; link on
+    the sign-in page; `trust-cert.cmd` on Windows). `update.sh` creates the CA on
+    first run. Never delete the CA key — every device would need the new CA.
+  - Dashboard: users who see values now get the value card **and** the
+    "Opportunities by state" chart (it was hidden for them before).
+  - **SR_ branding** (`brand.tsx`): `SrMark` (underscore is a bar on the baseline),
+    sidebar credit → `AboutDialog`, sign-in footer, splash, console signature
+    (`logSignature`), `<meta name="author">`, package `author`. Version/build date come
+    from Vite `define` (`__APP_VERSION__`, `__BUILD_DATE__`).
+
 ## 13. Recommended next steps
 
 1. Owner decision on rule-alert delivery (email vs Teams), then build the digest.

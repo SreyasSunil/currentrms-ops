@@ -6,6 +6,7 @@ import ClerkGate from "./ClerkGate";
 import ClerkErrorBoundary from "./ClerkErrorBoundary";
 import Splash, { shouldShowSplash } from "./experience/Splash";
 import { onAppReady } from "./experience/bootSignal";
+import { logSignature } from "./brand";
 import "./styles.css";
 import "./polish.css";
 import "./groups.css";
@@ -60,6 +61,7 @@ function Root() {
   return <>{tree}{splash && <Splash ready={ready} onDone={() => setSplash(false)} />}</>;
 }
 
+logSignature();
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode><Root /></React.StrictMode>,
 );
