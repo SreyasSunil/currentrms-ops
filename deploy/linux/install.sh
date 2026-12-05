@@ -30,7 +30,16 @@ step() { printf '\n\033[36m==> %s\033[0m\n' "$1"; }
 fail() { printf '\n\033[31mERROR: %s\033[0m\n' "$1"; exit 1; }
 
 [[ $EUID -eq 0 ]] || fail "Run with sudo: sudo bash deploy/linux/install.sh"
+# The service user cannot enter personal home folders (they are 750 on
+# Ubuntu), and the service is sandboxed away from /home anyway.
+case "$ROOT" in
+  /home/*|/root/*) fail "The app is in $ROOT, inside a home folder, which the service can't use.
+Move it to /opt and run the installer from there:
+  sudo mv \"$ROOT\" /opt/currentrms-ops
+  cd /opt/currentrms-ops && sudo bash deploy/linux/install.sh" ;;
+esac
 cd "$ROOT"
+[[ -f package-lock.json ]] || fail "package-lock.json is missing — the copy of the code is incomplete. Clone it again with git."
 
 step "Checking Node.js and .env"
 NODE="$(command -v node || true)"
