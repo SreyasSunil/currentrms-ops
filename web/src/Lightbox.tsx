@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import CloseButton from "./CloseButton";
 
 /**
@@ -44,7 +45,9 @@ export default function Lightbox({
     return () => node.removeEventListener("wheel", onWheel);
   }, []);
 
-  return (
+  // Rendered into document.body: cards use backdrop-filter, which would trap
+  // a position:fixed overlay inside the card and push it off-centre.
+  return createPortal(
     <div className="lightbox-backdrop" onMouseDown={(e) => {
       if (e.target === e.currentTarget) stableClose();
     }}>
@@ -83,6 +86,7 @@ export default function Lightbox({
         </div>
         <p className="lightbox-hint muted">Scroll or click to zoom · Escape to close</p>
       </div>
-    </div>
+    </div>,
+    document.fullscreenElement ?? document.body,
   );
 }
