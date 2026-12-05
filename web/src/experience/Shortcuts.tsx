@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import CloseButton from "../CloseButton";
 
 /**
  * Global keyboard shortcuts. "g" then a letter jumps to a page (like Gmail /
@@ -74,7 +75,7 @@ export function ShortcutsHelp({ open, onClose, pages }: { open: boolean; onClose
   return (
     <div className="kbd-backdrop" onClick={onClose}>
       <div className="kbd-dialog" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" onClick={(e) => e.stopPropagation()}>
-        <div className="kbd-head"><h2>Keyboard shortcuts</h2><button className="toast-close" aria-label="Close" onClick={onClose}>×</button></div>
+        <div className="kbd-head"><h2>Keyboard shortcuts</h2><CloseButton onClick={onClose} label="Close shortcuts" /></div>
         <div className="kbd-grid">
           <section>
             <h3>Go to a page</h3>

@@ -16,7 +16,7 @@ import { config, publicConfig } from "../config.js";
 import { startSync, getLastSuccessfulSync, isSyncRunning } from "../sync/engine.js";
 import type { SyncEntity } from "../crm/types.js";
 import { requireManager, parsePermissions } from "../auth/index.js";
-import { visibilityFor, opportunityIdsForGroups, type Visibility } from "../auth/scope.js";
+import { visibilityFor, opportunityIdsForGroups, itemsSignal, type Visibility } from "../auth/scope.js";
 import { resolveTimeZone, bucketKey, parseInstant, resolveDateScope, startOfDay, addDays, todayInZone } from "../domain/duration.js";
 import { inDayRange, dayKey } from "../domain/display.js";
 import { buildItemTree } from "../domain/itemTree.js";
@@ -222,6 +222,41 @@ function cachedOpportunityRows(): readonly Readonly<Record<string, unknown>>[] {
   return rows;
 }
 
+// The product catalogue (~8.7k rows) took 0.6–2 s per request: each row's
+// `raw` payload sits before some display columns, so SQLite walked ~62 MB of
+// overflow pages every time. Products and usage only change during a sync,
+// so the rows are cached with the same change signal as line items
+// (idx_products_display makes the rebuild after a sync cheap too).
+const PRODUCT_QUERY = `SELECT p.id, p.name, p.description, p.barcode, p.active, p.allowed_stock_type,
+        p.stock_method, p.stock_method_name, p.stock_type_name,
+        p.product_group_id, p.replacement_charge, p.weight, p.tag_list, p.icon_url,
+        g.name group_name,
+        (p.icon_url IS NOT NULL AND p.icon_url <> '') has_icon,
+        COALESCE(u.times_used, 0) times_used,
+        u.last_used_at,
+        COALESCE(u.recent_jobs, 0) recent_jobs
+   FROM products p
+   LEFT JOIN product_groups g ON g.id = p.product_group_id
+   LEFT JOIN product_usage u ON u.product_id = p.id`;
+/** Lower-cased search text per cached product row, built once per rebuild. */
+let PRODUCT_HAYSTACK = new WeakMap<object, string>();
+let productCache: { key: string; at: number; rows: readonly Readonly<Record<string, unknown>>[] } | null = null;
+function cachedProductRows(): readonly Readonly<Record<string, unknown>>[] {
+  const signal = itemsSignal();
+  const age = productCache ? Date.now() - productCache.at : Infinity;
+  if (productCache && productCache.key === signal.key && age < OPP_CACHE_TTL_MS) return productCache.rows;
+  if (productCache && signal.running && age < OPP_CACHE_MIN_AGE_DURING_SYNC_MS) return productCache.rows;
+  const haystack = new WeakMap<object, string>();
+  const rows = all<Record<string, unknown>>(PRODUCT_QUERY).map((r) => {
+    const row = Object.freeze(r);
+    haystack.set(row, [r.name, r.barcode, r.description, r.tag_list, r.group_name].map((v) => String(v ?? "").toLowerCase()).join(" "));
+    return row;
+  });
+  PRODUCT_HAYSTACK = haystack;
+  productCache = { key: signal.key, at: Date.now(), rows };
+  return rows;
+}
+
 /** All opportunities the requesting user may see (state + department scope). */
 function allOpportunities(req: Request): Record<string, unknown>[] {
   const v = vis(req);
@@ -386,6 +421,7 @@ export function warmCaches(): void {
       if (groups?.length) opportunityIdsForGroups(groups);
     }
     groupValues(); // Sales by product group
+    cachedProductRows(); // Product Monitoring
     console.log(`[cache] warmed in ${Date.now() - started} ms`);
   } catch (err) {
     console.warn("[cache] warm-up skipped:", err instanceof Error ? err.message : err);
@@ -651,9 +687,11 @@ export function createApiRouter(): Router {
     );
     if (!opp || !vis(req).canSee(opp)) return notFound(res, "Opportunity");
     const items = visibleItems(req, id);
+    // The flat item list is not sent: every view uses the grouped tree, and
+    // sending both doubled the payload (775 KB for an 849-line job).
     res.json({
       opportunity: opp,
-      items,
+      itemCount: items.length,
       itemsFetched: Number(opp.items_fetched) === 1,
       groups: buildItemTree(items as unknown as Parameters<typeof buildItemTree>[0]),
     });
@@ -728,21 +766,8 @@ export function createApiRouter(): Router {
     const allowedFields = ["name", "barcode", "description", "tag_list", "group_name"];
     const allowedGroupSet = vis(req).groups;
 
-    // Usage is pre-aggregated in product_usage at sync time. Selecting only
-    // display columns (not the raw JSON payload) keeps this page fast.
-    const rows = all<Record<string, unknown>>(
-      `SELECT p.id, p.name, p.description, p.barcode, p.active, p.allowed_stock_type,
-              p.stock_method, p.stock_method_name, p.stock_type_name,
-              p.product_group_id, p.replacement_charge, p.weight, p.tag_list, p.icon_url,
-              g.name group_name,
-              (p.icon_url IS NOT NULL AND p.icon_url <> '') has_icon,
-              COALESCE(u.times_used, 0) times_used,
-              u.last_used_at,
-              COALESCE(u.recent_jobs, 0) recent_jobs
-         FROM products p
-         LEFT JOIN product_groups g ON g.id = p.product_group_id
-         LEFT JOIN product_usage u ON u.product_id = p.id`,
-    ).filter((r) => {
+    // Cached catalogue (see cachedProductRows); filters run on the copy.
+    const rows = cachedProductRows().filter((r) => {
       if (!includeInactive && Number(r.active) !== 1) return false;
       if (groupId != null && Number(r.product_group_id) !== groupId) return false;
       if (allowedGroupSet && !allowedGroupSet.has(Number(r.product_group_id))) return false;
@@ -750,11 +775,7 @@ export function createApiRouter(): Router {
       if (stockType && String(r.allowed_stock_type) !== stockType) return false;
       if (usage === "used" && Number(r.times_used) === 0) return false;
       if (usage === "unused" && Number(r.times_used) > 0) return false;
-      if (search) {
-        const haystack = [r.name, r.barcode, r.description, r.tag_list, r.group_name]
-          .map((v) => String(v ?? "").toLowerCase()).join(" ");
-        if (!haystack.includes(search)) return false;
-      }
+      if (search && !PRODUCT_HAYSTACK.get(r)?.includes(search)) return false;
       if (customField && customValue && allowedFields.includes(customField) &&
           !String(r[customField] ?? "").toLowerCase().includes(customValue)) return false;
       return true;

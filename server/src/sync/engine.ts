@@ -571,7 +571,14 @@ export function getLastSuccessfulSync(): string | null {
  */
 export function startScheduler(intervalMinutes = config.sync.intervalMinutes): void {
   if (timer) return;
-  const ms = Math.max(1, intervalMinutes) * 60_000;
+  // SYNC_INTERVAL_MINUTES=0: no automatic sync (e.g. a development copy that
+  // must not compete with the office server for the shared API rate limit).
+  // "Run sync" in Settings still works.
+  if (intervalMinutes <= 0) {
+    console.log("[sync] automatic sync is off (SYNC_INTERVAL_MINUTES=0)");
+    return;
+  }
+  const ms = intervalMinutes * 60_000;
   const tick = async () => {
     // Skip (don't queue) a tick while any run — scheduled or manual — is in
     // flight, so a slow API never piles up concurrent requests.

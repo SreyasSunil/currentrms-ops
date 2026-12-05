@@ -3,6 +3,15 @@ import { api, type AuthUser } from "./api";
 import { usePreference } from "./hooks";
 import { dateTime } from "./types";
 import OpportunityDrawer from "./OpportunityDetail";
+import CloseButton from "./CloseButton";
+
+// Full screen: the browser Fullscreen API where it works (desktop, Android),
+// otherwise (iPhone) a fixed overlay; phones held upright get landscape by
+// orientation lock, or by turning the chart 90° when the lock isn't allowed.
+type FullMode = "off" | "native" | "overlay";
+const isPhone = () => window.matchMedia("(pointer: coarse) and (max-width: 900px), (pointer: coarse) and (max-height: 500px)").matches;
+const isPortrait = () => window.matchMedia("(orientation: portrait)").matches;
+type LockableOrientation = ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void };
 
 // ---------------------------------------------------------------------------
 // Work-order schedule (Gantt). Bars run from start to end and, where Current
@@ -180,6 +189,62 @@ export default function WorkOrderGantt({ user }: { user?: AuthUser }) {
   const [hover, setHover] = useState<{ item: GanttItem; x: number; y: number } | null>(null);
   const [scrollTop, setScrollTop] = useState(0);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLElement>(null);
+  const [full, setFull] = useState<FullMode>("off");
+  const [rotated, setRotated] = useState(false);
+  const [viewH, setViewH] = useState(VIEWPORT_H);
+  // True when the phone accepted the landscape lock (then no 90° turn needed).
+  const lockedRef = useRef(false);
+
+  async function enterFull() {
+    const el = cardRef.current;
+    if (!el) return;
+    // Fill the window at once; upgrade to browser full screen if it agrees.
+    // (Some browsers never settle the request, so nothing waits on it.)
+    setFull("overlay");
+    lockedRef.current = false;
+    const withTimeout = <T,>(p: Promise<T>) => Promise.race([p, new Promise<never>((_, no) => setTimeout(() => no(new Error("timeout")), 1500))]);
+    try {
+      if (el.requestFullscreen) { await withTimeout(el.requestFullscreen({ navigationUI: "hide" })); setFull("native"); }
+    } catch { /* iPhone / embedded: stay as the overlay */ }
+    if (isPhone()) {
+      try { await withTimeout((screen.orientation as LockableOrientation).lock?.("landscape") ?? Promise.reject(new Error("no lock"))); lockedRef.current = true; } catch { /* not allowed */ }
+      setRotated(!lockedRef.current && isPortrait());
+    }
+  }
+  function exitFull() {
+    try { (screen.orientation as LockableOrientation).unlock?.(); } catch { /* ignore */ }
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => undefined);
+    setFull("off"); setRotated(false);
+  }
+  // Leaving native full screen with the browser's own Esc / back gesture.
+  useEffect(() => {
+    const onChange = () => { if (!document.fullscreenElement && full === "native") { setFull("off"); setRotated(false); } };
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, [full]);
+  // Overlay mode: Esc closes it (unless a job panel is open on top), and the
+  // page behind doesn't scroll. Turning the phone re-checks the 90° rotation.
+  useEffect(() => {
+    if (full === "off") return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && full === "overlay" && !document.querySelector(".drawer-backdrop")) exitFull(); };
+    // Held upright → turn the chart; turned sideways by hand → no turn needed.
+    const onTurn = () => window.setTimeout(() => setRotated(isPhone() && !lockedRef.current && isPortrait()), 150);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("orientationchange", onTurn);
+    return () => { document.body.style.overflow = prev; document.removeEventListener("keydown", onKey); window.removeEventListener("orientationchange", onTurn); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [full]);
+  // Rows actually visible = the body's real height (taller in full screen).
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setViewH(el.clientHeight || VIEWPORT_H));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [full, rotated]);
 
   const win = useMemo(() => windowFor(view, anchor), [view, anchor]);
 
@@ -224,7 +289,7 @@ export default function WorkOrderGantt({ user }: { user?: AuthUser }) {
   const jobCount = rows.filter((r) => r.kind === "job").length + rows.filter((r) => r.kind === "group" && r.collapsed)
     .reduce((s, r) => s + (r.kind === "group" ? r.count : 0), 0);
   const first = Math.max(0, Math.floor(scrollTop / ROW_H) - OVERSCAN);
-  const last = Math.min(rows.length, Math.ceil((scrollTop + VIEWPORT_H) / ROW_H) + OVERSCAN);
+  const last = Math.min(rows.length, Math.ceil((scrollTop + viewH) / ROW_H) + OVERSCAN);
   const visible = rows.slice(first, last);
 
   // New period, view or grouping: if the period contains today, open at the
@@ -250,7 +315,8 @@ export default function WorkOrderGantt({ user }: { user?: AuthUser }) {
   });
 
   return (
-    <section className="card gantt-card" aria-label="Work order schedule">
+    <section ref={cardRef} aria-label="Work order schedule"
+      className={`card gantt-card ${full !== "off" ? "gantt-full" : ""} ${rotated ? "gantt-rotated" : ""}`}>
       <div className="card-head gantt-head">
         <div>
           <h2>Work order schedule</h2>
@@ -262,6 +328,16 @@ export default function WorkOrderGantt({ user }: { user?: AuthUser }) {
               className={`gantt-view ${view === v.id ? "active" : ""}`} onClick={() => setView(v.id)}>{v.label}</button>
           ))}
         </div>
+        {full === "off" ? (
+          <button type="button" className="btn small gantt-expand" onClick={() => void enterFull()}
+            title="Full screen (landscape on phones)" aria-label="Open the schedule full screen">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
+            <span>Full screen</span>
+          </button>
+        ) : (
+          <CloseButton onClick={exitFull} label="Exit full screen" />
+        )}
       </div>
 
       <div className="gantt-toolbar">
@@ -305,7 +381,7 @@ export default function WorkOrderGantt({ user }: { user?: AuthUser }) {
             </div>
           </div>
 
-          <div className="gantt-body" ref={scrollRef} style={{ maxHeight: VIEWPORT_H }}
+          <div className="gantt-body" ref={scrollRef} style={full === "off" ? { maxHeight: VIEWPORT_H } : undefined}
             onScroll={(e) => { setScrollTop(e.currentTarget.scrollTop); setHover(null); }}>
             <div className="gantt-canvas" style={{ height: Math.max(rows.length * ROW_H, 160) }}>
               {/* Background columns (weekends, today) and the today line */}
@@ -380,7 +456,7 @@ export default function WorkOrderGantt({ user }: { user?: AuthUser }) {
         </div>
       )}
 
-      {hover && <GanttTooltip item={hover.item} x={hover.x} y={hover.y} />}
+      {hover && !rotated && <GanttTooltip item={hover.item} x={hover.x} y={hover.y} />}
       {user && <OpportunityDrawer id={openId} user={user} onClose={() => setOpenId(null)} />}
     </section>
   );

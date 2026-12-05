@@ -413,10 +413,20 @@ Data: `GET /api/meta` (+ `itemsCoverage`), `GET /api/settings`, `GET /api/filter
 - Monitoring rules: some overlap/noise (“Work Orders” any-time rule matches
   ~11k jobs; “Jobs with IT products” vs “IT gear this week”, “Jobs using
   Lighting group” vs “Jobs with Lighting products”). Owner hasn't decided which to delete.
-- Stacked drawers (product jobs → opportunity): Escape closes both.
-- The address bar stays on `/local-login` after sign-in; pages don't change the
-  URL (no deep links / bookmarks).
-- Phone width: the full nav fills the first screen (needs a hamburger/bottom bar).
+- Fixed 2026-12-05: drawers are portalled to `document.body` (cards'
+  transform/backdrop-filter clipped them); Escape closes only the top drawer.
+- Fixed 2026-12-05: shareable links `#/<page>` and `#/<page>/job/<id>`
+  (`web/src/route.ts`; Back/Forward work; "Copy link" in the job panel).
+  The path (`/` vs `/local-login`) is untouched because main.tsx uses it to
+  choose Clerk vs local sign-in.
+- Fixed 2026-12-05: phone layout (≤ 820px) — slide-in menu from a ☰ button
+  (`web/src/mobile.css`, loaded last).
+- `SYNC_INTERVAL_MINUTES=0` turns automatic sync off (dev copy should not
+  compete with the office server: same API key, ~60 req/min shared). Line
+  items cost one request per job (100 items/page); there is no bulk
+  `/opportunity_items` route (verified 404), so coverage can't go faster.
+- `HTTP_HOST` default is now empty (= all interfaces, IPv4 + IPv6). "0.0.0.0"
+  broke the Vite proxy, which resolves localhost to ::1.
 
 ## 10. Fixes applied 2026-12-01 — earlier session (assessment P0 + P1)
 

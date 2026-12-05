@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import CloseButton from "./CloseButton";
 
 /**
  * Full-screen product image viewer. Opens centred at a useful size, zooms on
@@ -58,8 +59,7 @@ export default function Lightbox({
               onClick={() => setZoom((z) => clamp(z + 0.25))}>+</button>
             <button type="button" className="btn icon-btn" aria-label="Reset zoom"
               onClick={() => setZoom(1)}>⤢</button>
-            <button type="button" className="btn icon-btn" onClick={stableClose}
-              aria-label="Close image">✕</button>
+            <CloseButton onClick={stableClose} label="Close image" />
           </div>
         </div>
         <div className="lightbox-stage" ref={stageRef}>

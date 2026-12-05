@@ -4,6 +4,18 @@ import { dateTime, money, type Meta } from "./types";
 import Drawer from "./Drawer";
 import ProductGroupsView from "./ProductGroupsView";
 import { SkeletonText } from "./Skeleton";
+import { jobLink } from "./route";
+import { toast } from "./experience/Toast";
+
+async function copyJobLink(id: number) {
+  const url = jobLink(id);
+  try {
+    await navigator.clipboard.writeText(url);
+    toast("Link copied", { tone: "success", detail: "Anyone with access can open this job with it." });
+  } catch {
+    window.prompt("Copy this link:", url);
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Shape of GET /opportunities/:id
@@ -112,11 +124,15 @@ export function DetailView({ detail, user }: { detail: OpportunityDetail; user: 
           <code>{o.number ?? (isAdminUser(user) ? `#${o.id}` : "—")}</code>
           <h3>{o.subject ?? "Untitled job"}</h3>
         </div>
-        {link && (
-          <a className="btn small" href={link} target="_blank" rel="noopener noreferrer">
-            Open in Current RMS ↗
-          </a>
-        )}
+        <div className="detail-actions">
+          <button type="button" className="btn small" onClick={() => void copyJobLink(o.id)}
+            title="Copy a link that opens this job in the dashboard">Copy link</button>
+          {link && (
+            <a className="btn small" href={link} target="_blank" rel="noopener noreferrer">
+              Open in Current RMS ↗
+            </a>
+          )}
+        </div>
       </div>
       <dl className="detail-facts">
         {facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}

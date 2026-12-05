@@ -266,6 +266,9 @@ CREATE INDEX IF NOT EXISTS idx_items_product_cover ON opportunity_items(product_
 CREATE INDEX IF NOT EXISTS idx_items_rules_cover  ON opportunity_items(opportunity_id, id, item_id, item_type, product_id, product_group_id, is_group, is_subtotal, name);
 --   sales by product group (api/sales.ts): line values per job and group
 CREATE INDEX IF NOT EXISTS idx_items_sales_cover  ON opportunity_items(item_type, opportunity_id, product_id, product_group_id, is_group, is_subtotal, charge_total);
+-- Product list display columns, so reading the catalogue never walks the
+-- large raw payloads (several of these columns sit after raw in the table).
+CREATE INDEX IF NOT EXISTS idx_products_display ON products(id, name, description, barcode, active, allowed_stock_type, stock_method, stock_method_name, stock_type_name, product_group_id, replacement_charge, weight, tag_list, icon_url);
 
 -- ---------------------------------------------------------------------
 -- Activities (diary tasks — retained for scheduling context)

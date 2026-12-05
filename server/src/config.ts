@@ -30,7 +30,7 @@ function int(key: string, fallback: number): number {
 export interface Config {
   repoRoot: string;
   port: number;
-  /** Interface for the plain-HTTP listener; 127.0.0.1 = this machine only. */
+  /** Interface for the plain-HTTP listener; "" = all, 127.0.0.1 = this machine only. */
   httpHost: string;
   /** Extra origins allowed to call the API cross-origin (normally none). */
   corsOrigins: string[];
@@ -80,7 +80,9 @@ const databasePath = path.isAbsolute(databasePathRaw)
 export const config: Config = {
   repoRoot,
   port: int("PORT", 4000),
-  httpHost: str("HTTP_HOST", "0.0.0.0"),
+  // Empty = every interface, IPv4 and IPv6 (Node default). "0.0.0.0" would be
+  // IPv4 only and break clients that resolve localhost to ::1.
+  httpHost: str("HTTP_HOST", ""),
   corsOrigins: str("CORS_ORIGINS").split(",").map((s) => s.trim()).filter(Boolean),
   databasePath,
   crm: {

@@ -1,0 +1,64 @@
+/* Phone / narrow layout (≤ 820px): the sidebar becomes a slide-in menu opened
+   from a ☰ button in the top bar, so content starts at the top of the screen.
+   Loaded last, so it overrides the older "wrap the nav" rules. */
+.menu-button, .menu-backdrop { display: none; }
+.detail-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
+
+@media (max-width: 820px) {
+  .app, .app.sidebar-collapsed { flex-direction: column; }
+
+  .app .sidebar, .app.sidebar-collapsed .sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 70;
+    width: min(290px, 86vw); flex-basis: auto; height: 100dvh;
+    transform: translateX(-102%); transition: transform .22s var(--ease-out, ease-out);
+    box-shadow: 0 0 40px rgba(2, 6, 23, .35);
+  }
+  .app.menu-open .sidebar { transform: none; }
+  .menu-backdrop {
+    display: block; position: fixed; inset: 0; z-index: 65; border: 0; padding: 0;
+    background: rgba(2, 6, 23, .45); opacity: 0; pointer-events: none; transition: opacity .2s;
+  }
+  .app.menu-open .menu-backdrop { opacity: 1; pointer-events: auto; }
+
+  /* Inside the menu always show the full list, never the collapsed icon rail. */
+  .sidebar nav, .app.sidebar-collapsed .sidebar nav { display: block; padding: 10px 8px; overflow-y: auto; }
+  .nav-item, .app.sidebar-collapsed .nav-item { width: 100%; justify-content: flex-start; padding: 11px 14px; font-size: 14px; }
+  .app.sidebar-collapsed .brand { flex-direction: row; padding: 16px 18px; }
+  .app.sidebar-collapsed .brand-text, .app.sidebar-collapsed .nav-label,
+  .app.sidebar-collapsed .sidebar-foot > * { display: initial; }
+  .app.sidebar-collapsed .nav-badge { position: static; }
+  .sidebar-toggle { display: none; }
+  .menu-close { display: inline-grid; position: absolute; top: 14px; right: 12px; z-index: 2; }
+  .app .sidebar { position: fixed; }
+  .sidebar-foot, .app.sidebar-collapsed .sidebar-foot { flex-direction: row; justify-content: flex-start; padding: 14px 18px; }
+
+  .menu-button {
+    display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+    width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--card); color: inherit; font-size: 20px; cursor: pointer;
+  }
+  .topbar { flex-wrap: nowrap; padding: 10px 12px; gap: 10px; }
+  .topbar > div:first-of-type { min-width: 0; flex: 1; }
+  .topbar h1 { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .topbar p, .topbar-right .kbd-hint, .topbar-right .muted { display: none; }
+  .topbar-right { width: auto; gap: 6px; flex: 0 0 auto; }
+  .topbar-right .btn { padding: 6px 9px; font-size: 12px; }
+
+  .content { padding: 12px; }
+  .card-head { flex-wrap: wrap; gap: 10px; }
+  .card-head > * { min-width: 0; }
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  /* One line per cell: short rows, scroll sideways for more columns. */
+  .table-wrap td { white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+  .detail-head { flex-direction: column; }
+  .detail-actions { justify-content: flex-start; }
+  .detail-facts { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .group-summary { grid-template-columns: 1fr !important; }
+}
+
+@media (max-width: 340px) {
+  .detail-facts { grid-template-columns: 1fr !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app .sidebar, .menu-backdrop { transition: none; }
+}

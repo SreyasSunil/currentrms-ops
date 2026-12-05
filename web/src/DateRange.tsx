@@ -1,14 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import CloseButton from "./CloseButton";
 
 export interface Range { from: string; to: string }
 
-const PRESETS: Array<{ key: string; label: string; days: number | null }> = [
-  { key: "all", label: "All time", days: null },
-  { key: "7", label: "Last 7 days", days: 7 },
-  { key: "30", label: "Last 30 days", days: 30 },
-  { key: "90", label: "Last 90 days", days: 90 },
-  { key: "custom", label: "Custom", days: -1 },
+// Ranges are offsets in days from today: [start, end]. Planning looks ahead,
+// so the forward windows come first after "Last 7 days".
+type Preset = { key: string; label: string; span: [number, number] | "all" | "custom" };
+const PRESETS: Preset[] = [
+  { key: "all", label: "All time", span: "all" },
+  { key: "last7", label: "Last 7 days", span: [-7, 0] },
+  { key: "next7", label: "Next 7 days", span: [0, 7] },
+  { key: "next30", label: "Next 30 days", span: [0, 30] },
+  { key: "next90", label: "Next 90 days", span: [0, 90] },
+  { key: "custom", label: "Custom", span: "custom" },
 ];
 
 const key = (d: Date) => d.toISOString().slice(0, 10);
@@ -17,9 +22,9 @@ const parseKey = (s: string): Date | null => {
   const d = new Date(`${s}T00:00:00Z`);
   return Number.isNaN(d.getTime()) ? null : d;
 };
-const daysAgo = (n: number) => {
+const dayOffset = (n: number) => {
   const d = new Date();
-  d.setUTCDate(d.getUTCDate() - n);
+  d.setUTCDate(d.getUTCDate() + n);
   return key(d);
 };
 const format = (s: string) => {
@@ -30,7 +35,7 @@ const format = (s: string) => {
 const presetFor = (from: string, to: string): string => {
   if (!from && !to) return "all";
   for (const p of PRESETS) {
-    if (p.days && p.days > 0 && from === daysAgo(p.days) && to === key(new Date())) return p.key;
+    if (Array.isArray(p.span) && from === dayOffset(p.span[0]) && to === dayOffset(p.span[1])) return p.key;
   }
   return "custom";
 };
@@ -170,9 +175,9 @@ export default function DateRange({
     setDraft({ from, to });
   }
   function choosePreset(presetKey: string) {
-    const days = PRESETS.find((p) => p.key === presetKey)?.days;
-    if (days === null) { setDraft({ from: "", to: "" }); return; }
-    if (days && days > 0) { setDraft({ from: daysAgo(days), to: key(new Date()) }); return; }
+    const span = PRESETS.find((p) => p.key === presetKey)?.span;
+    if (span === "all") { setDraft({ from: "", to: "" }); return; }
+    if (Array.isArray(span)) { setDraft({ from: dayOffset(span[0]), to: dayOffset(span[1]) }); return; }
   }
   function apply() {
     onChange(draft);
@@ -225,6 +230,7 @@ export default function DateRange({
             </span>
             <button type="button" className="btn tiny" aria-label="Next month"
               onClick={() => setAnchor(new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth() + 1, 1)))}>›</button>
+            <CloseButton onClick={() => setOpen(false)} label="Close calendar" className="small" />
           </div>
           <div className="cal-months">
             {months.map((m, i) => <MonthGrid key={i} month={m} from={draft.from} to={draft.to} onPick={pick} />)}

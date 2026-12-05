@@ -24,6 +24,8 @@ import { useShortcuts, ShortcutsHelp } from "./experience/Shortcuts";
 import Welcome, { useCountUp } from "./experience/Welcome";
 import { useNavTooltip } from "./experience/NavTooltip";
 import { markAppReady } from "./experience/bootSignal";
+import { readRoute, writeRoute } from "./route";
+import CloseButton from "./CloseButton";
 import { date, dateTime, money, ago, isMoneyVisible, setMoneyVisible, setDisplayTimeZone } from "./types";
 import {
   SkeletonText, SkeletonMetrics, SkeletonChart, SkeletonDonut,
@@ -1065,6 +1067,9 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
   const [checking, setChecking] = useState(true);
   const [pendingApproval, setPendingApproval] = useState(false);
   const [page, setPage] = useState<PageName>("Dashboard");
+  // Job opened from a shared link (#/<page>/job/<id>).
+  const [routeJob, setRouteJob] = useState<number | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false); // phone menu
   const [theme, setTheme] = useState<"light" | "dark">(() =>
     localStorage.getItem("currentrms.theme") === "dark" ? "dark" : "light",
   );
@@ -1092,9 +1097,28 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
     "Dashboard", ...(canSeeSales(user) ? ["Sales"] : []), ...BASE_NAV.slice(1),
     ...(user?.role === "super_admin" ? ["Admin"] : []),
   ];
+  const navKey = navPages.join("|");
+  const navigate = useCallback((p: PageName) => {
+    setPage(p); setRouteJob(null); setMenuOpen(false); writeRoute(p, null, true); window.scrollTo({ top: 0 });
+  }, []);
+  // Address ⇄ page: follow the link on sign-in, and the Back / Forward buttons.
+  useEffect(() => {
+    if (!user) return;
+    const pages = navKey.split("|");
+    const apply = () => {
+      const r = readRoute(pages);
+      const p = (r.page ?? "Dashboard") as PageName;
+      setPage(p); setRouteJob(r.job);
+      writeRoute(p, r.job, false);
+    };
+    apply();
+    window.addEventListener("popstate", apply);
+    return () => window.removeEventListener("popstate", apply);
+  }, [user, navKey]);
+  useEffect(() => { document.title = user ? `${page} — Current RMS Ops` : "Current RMS — Monitoring & Operations"; }, [page, user]);
   useShortcuts({
     pages: user ? navPages : [],
-    go: (p) => { if (user) { setPage(p as PageName); window.scrollTo({ top: 0 }); } },
+    go: (p) => { if (user) navigate(p as PageName); },
     toggleSidebar: () => setCollapsed((c) => !c),
     toggleTheme,
     toggleValues: user?.role === "super_admin" ? toggleValues : undefined,
@@ -1216,12 +1240,14 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
   if (!user) return chrome(<Login onSignedIn={setUser} clerkEnabled={!localOnly && Boolean(import.meta.env.VITE_CLERK_PUBLISHABLE_KEY)} />);
 
   const nav = navPages;
-  const go = (p: PageName) => { setPage(p); window.scrollTo({ top: 0 }); };
+  const go = navigate;
 
   return chrome(
-    <div className={`app ${collapsed ? "sidebar-collapsed" : ""}`}>
+    <div className={`app ${collapsed ? "sidebar-collapsed" : ""} ${menuOpen ? "menu-open" : ""}`}>
       <a className="skip-link" href="#main-content">Skip to main content</a>
-      <aside className="sidebar">
+      <button type="button" className="menu-backdrop" aria-label="Close menu" tabIndex={-1} onClick={() => setMenuOpen(false)} />
+      <aside className="sidebar" id="app-menu">
+        <CloseButton onClick={() => setMenuOpen(false)} label="Close menu" className="menu-close" />
         <div className="brand">
           <div className="brand-mark">CR</div>
           <div className="brand-text"><strong>Current RMS</strong><small>Monitoring &amp; Operations</small></div>
@@ -1258,6 +1284,8 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
       </aside>
       <main className="main" id="main-content" tabIndex={-1}>
         <header className="topbar">
+          <button type="button" className="menu-button" aria-label="Open menu" aria-controls="app-menu"
+            aria-expanded={menuOpen} onClick={() => setMenuOpen(true)}>☰</button>
           <div><h1 key={page}>{page}</h1><p>Live view of your locally synced Current RMS data</p></div>
           <div className="topbar-right">
             <button className="btn theme-toggle kbd-hint" onClick={() => setHelpOpen(true)} title="Keyboard shortcuts">
@@ -1295,6 +1323,8 @@ export default function App({ onExternalSignOut, localOnly = false }: { onExtern
           {page === "Sales" && (canSeeSales(user) ? <SalesPage user={user} /> : <div className="card"><div className="card-body"><p className="empty">Your role does not include the Sales module.</p></div></div>)}
           </Suspense>
         </div>
+        <OpportunityDrawer id={routeJob} user={user}
+          onClose={() => { setRouteJob(null); writeRoute(page, null, false); }} />
       </main>
     </div>
   );

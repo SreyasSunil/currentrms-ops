@@ -1,0 +1,157 @@
+/* ==========================================================================
+   Premium glass layer (light + dark) and shared controls: the round close
+   button and the full-screen work order schedule. Loaded after
+   experience.css, before mobile.css.
+   ========================================================================== */
+:root {
+  --glass-hi: rgba(255, 255, 255, .80);
+  --glass-lo: rgba(255, 255, 255, .56);
+  --glass-rim: rgba(255, 255, 255, .95);
+  --glass-rim-soft: rgba(255, 255, 255, .35);
+  --glass-edge: rgba(15, 23, 42, .08);
+  --glass-blur: blur(22px) saturate(180%);
+  --glass-shadow: 0 1px 1px rgba(15, 23, 42, .04), 0 10px 28px -6px rgba(30, 41, 89, .14), 0 24px 60px -24px rgba(30, 41, 89, .18);
+  --glass-glow: rgba(99, 102, 241, .10);
+  --panel-solid: rgba(255, 255, 255, .92);
+}
+:root[data-theme="dark"] {
+  --glass-hi: rgba(30, 41, 66, .72);
+  --glass-lo: rgba(12, 19, 36, .58);
+  --glass-rim: rgba(165, 180, 252, .22);
+  --glass-rim-soft: rgba(148, 163, 184, .08);
+  --glass-edge: rgba(148, 163, 184, .14);
+  --glass-shadow: 0 1px 1px rgba(0, 0, 0, .3), 0 14px 34px -8px rgba(0, 0, 0, .55), 0 28px 70px -30px rgba(56, 189, 248, .12);
+  --glass-glow: rgba(56, 189, 248, .10);
+  --panel-solid: rgba(13, 20, 36, .94);
+  --bg-base: #050a16;
+}
+
+/* ---- Surfaces: layered gradient fill, light rim on top, soft depth ---------- */
+.card, .metric, .welcome,
+:root[data-theme="dark"] .card, :root[data-theme="dark"] .metric {
+  background:
+    radial-gradient(120% 140% at 0% 0%, var(--glass-glow), transparent 55%),
+    linear-gradient(155deg, var(--glass-hi), var(--glass-lo));
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-edge);
+  box-shadow: var(--glass-shadow), inset 0 1px 0 var(--glass-rim), inset 0 0 0 1px var(--glass-rim-soft);
+}
+.card { border-radius: 16px; }
+.metric { border-radius: 14px; }
+.metrics .metric:hover, .card:hover { box-shadow: var(--glass-shadow), 0 18px 44px -18px rgba(37, 99, 235, .28), inset 0 1px 0 var(--glass-rim), inset 0 0 0 1px var(--glass-rim-soft); }
+
+.topbar, :root[data-theme="dark"] .topbar {
+  background: linear-gradient(180deg, var(--glass-hi), var(--glass-lo));
+  -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid var(--glass-edge);
+  box-shadow: 0 1px 0 var(--glass-rim-soft), 0 8px 24px -16px rgba(15, 23, 42, .25);
+}
+.sidebar {
+  background:
+    radial-gradient(90% 50% at 0% 0%, rgba(99, 102, 241, .22), transparent 60%),
+    radial-gradient(80% 40% at 100% 100%, rgba(56, 189, 248, .14), transparent 60%),
+    var(--side-glass);
+  -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: inset -1px 0 0 rgba(255, 255, 255, .06);
+}
+.nav-item.active {
+  background: linear-gradient(135deg, #3b82f6, #6366f1);
+  box-shadow: 0 8px 22px -6px rgba(79, 70, 229, .55), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+
+/* Drawers and dialogs: frosted, but dense enough to read long lists. */
+.drawer, :root[data-theme="dark"] .drawer, .kbd-dialog, .range-popover {
+  background: var(--panel-solid);
+  -webkit-backdrop-filter: blur(26px) saturate(170%); backdrop-filter: blur(26px) saturate(170%);
+  border-left: 1px solid var(--glass-edge);
+  box-shadow: -24px 0 60px -20px rgba(15, 23, 42, .35), inset 1px 0 0 var(--glass-rim-soft);
+}
+.drawer-head, :root[data-theme="dark"] .drawer-head { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.drawer-backdrop { background: rgba(15, 23, 42, .28); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+:root[data-theme="dark"] .drawer-backdrop { background: rgba(2, 6, 23, .55); }
+
+/* Inner panels (facts, product groups) as subtle glass tiles. */
+.detail-facts, .group-card {
+  background: linear-gradient(160deg, var(--glass-hi), var(--glass-lo));
+  border: 1px solid var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-rim-soft);
+}
+
+/* Controls: glassy buttons and fields. */
+.btn:not(.primary), .preset, .range-trigger, .toolbar input, .card-head input, select, input[type="search"] {
+  background: linear-gradient(180deg, var(--glass-hi), var(--glass-lo));
+  border-color: var(--glass-edge);
+  box-shadow: inset 0 1px 0 var(--glass-rim-soft);
+}
+.btn.primary, .preset.active {
+  background: linear-gradient(135deg, #3b82f6, #6366f1);
+  border-color: transparent;
+  box-shadow: 0 6px 16px -6px rgba(79, 70, 229, .6), inset 0 1px 0 rgba(255, 255, 255, .25);
+}
+.card thead th { background: var(--panel-solid); }
+
+/* ---- Round close button (all drawers, dialogs, popovers) -------------------- */
+.close-x {
+  flex: 0 0 auto; display: inline-grid; place-items: center;
+  width: 36px; height: 36px; border-radius: 50%; cursor: pointer;
+  color: var(--text, #0f172a);
+  background: linear-gradient(180deg, var(--glass-hi), var(--glass-lo));
+  border: 1px solid var(--glass-edge);
+  box-shadow: 0 4px 12px -4px rgba(15, 23, 42, .25), inset 0 1px 0 var(--glass-rim);
+  transition: transform .18s var(--ease-out), background .18s, color .18s;
+}
+:root[data-theme="dark"] .close-x { color: #e2e8f0; }
+.close-x:hover { transform: rotate(90deg); background: #ef4444; color: #fff; border-color: transparent; }
+.close-x:focus-visible { outline: 2px solid var(--blue, #2563eb); outline-offset: 2px; }
+.close-x.small { width: 30px; height: 30px; }
+.drawer-head { align-items: flex-start; }
+.drawer-head .close-x { margin-left: 12px; }
+.cal-nav { display: flex; align-items: center; gap: 8px; }
+.cal-nav .cal-hint { flex: 1; text-align: center; }
+.menu-close { display: none; }
+
+/* ---- Work order schedule: full screen ---------------------------------------- */
+.gantt-head { flex-wrap: wrap; }
+.gantt-expand { display: inline-flex; align-items: center; gap: 6px; }
+.gantt-card.gantt-full {
+  position: fixed; inset: 0; z-index: 80; margin: 0; border-radius: 0;
+  width: 100vw; height: 100vh; height: 100dvh; max-width: none;
+  display: flex; flex-direction: column; animation: gantt-zoom .28s var(--ease-out) both;
+  background: var(--panel-solid);
+}
+.gantt-card:fullscreen { background: var(--bg-base); }
+.gantt-card:fullscreen::backdrop { background: var(--bg-base); }
+.gantt-card.gantt-full > .gantt { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.gantt-card.gantt-full .gantt-body { flex: 1; min-height: 0; max-height: none; }
+.gantt-card.gantt-full .gantt-head .close-x { margin-left: 8px; }
+/* Phone held upright and the browser wouldn't lock landscape: turn the chart. */
+.gantt-card.gantt-full.gantt-rotated {
+  inset: auto; top: 0; left: 100vw;
+  width: 100vh; width: 100dvh; height: 100vw;
+  transform-origin: top left; transform: rotate(90deg);
+}
+/* Nothing floats over the full-screen chart. */
+body:has(.gantt-full) .back-to-top, body:has(.gantt-full) .toaster { display: none; }
+.gantt-full .gantt-head { flex-wrap: nowrap; align-items: center; gap: 10px; }
+.gantt-full .gantt-head > div:first-child { min-width: 0; flex: 1; }
+/* Short screens (phones sideways, or turned 90°): one slim header row. */
+@media (max-height: 520px), (max-width: 900px) and (pointer: coarse) {
+  .gantt-full .gantt-head { padding: 6px 10px; }
+  .gantt-full .gantt-head h2 { font-size: 14px; margin: 0; }
+  .gantt-full .gantt-head .muted, .gantt-full .gantt-legend, .gantt-full .gantt-count, .gantt-full .gantt-expand span { display: none; }
+  .gantt-full .gantt-toolbar { padding: 4px 10px; flex-wrap: nowrap; gap: 8px; }
+  .gantt-full .gantt-filters { flex-wrap: nowrap; gap: 6px; }
+  .gantt-full .gantt-nav { flex-wrap: nowrap; gap: 6px; white-space: nowrap; }
+  .gantt-full .gantt-title { font-size: 13px; }
+  .gantt-full .gantt-filters input[type="search"] { width: 150px; min-width: 0; padding: 4px 8px; }
+  .gantt-full .gantt-view { padding: 4px 8px; font-size: 12px; }
+  .gantt-full .close-x { width: 30px; height: 30px; }
+  .gantt-full { --gantt-label-w: 150px; }
+}
+@keyframes gantt-zoom { from { opacity: 0; transform: scale(.97); } to { opacity: 1; transform: none; } }
+.gantt-card.gantt-full.gantt-rotated { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .close-x, .close-x:hover { transition: none; transform: none; }
+  .gantt-card.gantt-full { animation: none; }
+}

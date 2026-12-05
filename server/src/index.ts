@@ -78,13 +78,14 @@ if (fs.existsSync(webDist)) {
 
 // HTTP_HOST=127.0.0.1 keeps plain HTTP on the server itself (health checks,
 // backups), so passwords only ever cross the network over HTTPS.
-const server = app.listen(config.port, config.httpHost, () => {
-  console.log(`[api] listening on http://${config.httpHost === "0.0.0.0" ? "localhost" : config.httpHost}:${config.port}`);
+const onListen = () => {
+  console.log(`[api] listening on http://${config.httpHost || "localhost"}:${config.port}`);
   console.log(`[api] health: http://localhost:${config.port}/health`);
   console.log(`[db]  ${config.databasePath}`);
   // After the port is open, so start-up isn't delayed.
   setTimeout(warmCaches, 500);
-});
+};
+const server = config.httpHost ? app.listen(config.port, config.httpHost, onListen) : app.listen(config.port, onListen);
 
 server.on("error", (err) => {
   console.error("[api] failed to start:", err);
